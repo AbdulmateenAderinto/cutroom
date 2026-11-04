@@ -105,7 +105,7 @@
   <h1>Carry on with Cutroom on your Mac</h1>
   <p class="lede">Setup, running it, what was built, what still needs checking on a real Mac, and where to look in the code.</p>
   <p class="repo">Repository: <a href="https://github.com/AbdulmateenAderinto/cutroom">github.com/AbdulmateenAderinto/cutroom</a> · branch <code>main</code> · updated 30 Oct 2026</p>
-  <div class="note" style="margin-top:20px"><b>Passed on your Mac (arm64, Homebrew <code>ffmpeg-full</code>), 30 Oct:</b> 270/270 unit + real-FFmpeg tests, all 16 end-to-end suites, the MCP test and the packaged-app test, after the FFmpeg 9 fixes (commit <code>6212064</code>). The 4 MCP steps added afterwards (versions, export queue, proxy mode, media manager) have only run in the cloud so far — re-run <code>npm run test:mcp</code> to cover them.</div>
+  <div class="note" style="margin-top:20px"><b>Passed on your Mac (arm64, Homebrew <code>ffmpeg-full</code>), 30 Oct:</b> 270/270 unit + real-FFmpeg tests, all 16 end-to-end suites, the MCP test and the packaged-app test, after the FFmpeg 9 fixes (commit <code>6212064</code>). The 4 MCP steps added afterwards (versions, export queue, proxy mode, media manager) pass on the Mac too (MCP 22/22). <b>2 Nov:</b> <code>npm run dist:mac</code> built both <code>.dmg</code>s; Cutroom is installed in /Applications from the arm64 one and passes the packaged-app test there.</div>
   <div class="stats">
     <div class="stat ok"><b>Phases 1–4</b><span>built, tested, pushed</span></div>
     <div class="stat ok"><b>270 / 270</b><span>unit + real-FFmpeg tests · Mac ✓ cloud ✓</span></div>
@@ -230,8 +230,8 @@
         <li><label><input type="checkbox" data-k="relink"><span>Move a project's media to another drive, reopen, and use <b>Manage… → Relink missing from a folder</b>.</span></label></li>
         <li><label><input type="checkbox" data-k="versions"><span>Save a version, change things, restore it, undo.</span></label></li>
         <li><label><input type="checkbox" data-k="claude"><span>AI control from the real Claude Desktop / Claude Code.</span></label></li>
-        <li><label><input type="checkbox" data-k="dmg"><span><code>npm run dist:mac</code> builds the <code>.dmg</code>, and the installed app starts and exports.</span></label></li>
-        <li><label><input type="checkbox" data-k="tests" checked><span>Run the automated tests on the Mac (section 7). <b>Passed 30 Oct</b> with <code>ffmpeg-full</code>: 270/270, 16/16 e2e, MCP, packaged. Re-run <code>npm run test:mcp</code> for the 4 newer MCP steps.</span></label></li>
+        <li><label><input type="checkbox" data-k="dmg"><span><code>npm run dist:mac</code> builds the <code>.dmg</code>, and the installed app starts and exports. <i>(Built, installed and starts — 2 Nov; exporting from it not tried yet.)</i></span></label></li>
+        <li><label><input type="checkbox" data-k="tests" checked><span>Run the automated tests on the Mac (section 7). <b>Passed 30 Oct</b> with <code>ffmpeg-full</code>: 270/270, 16/16 e2e, MCP, packaged. The 4 newer MCP steps pass too (22/22).</span></label></li>
       </ul>
     </section>
 

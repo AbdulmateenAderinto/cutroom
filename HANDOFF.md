@@ -10,10 +10,12 @@ Repository: https://github.com/AbdulmateenAderinto/cutroom (branch `main`)
 - **On your Mac (arm64, Homebrew `ffmpeg-full`), 30 Oct:** 270/270 unit + real-FFmpeg tests, all 16
   end-to-end suites (the real app, preview compared with export), the MCP test and the packaged-app
   test (`npm run dist:dir`) pass — after the FFmpeg 9 fixes in commit `6212064`.
-- **In the cloud (Linux):** the same, plus the 4 MCP steps added afterwards (versions, export queue,
-  proxy mode, media manager; MCP 22/22). Re-run `npm run test:mcp` on the Mac to cover those.
+- **The 4 MCP steps added afterwards** (versions, export queue, proxy mode, media manager) pass on the
+  Mac too: MCP 22/22.
+- **2 Nov:** `npm run dist:mac` built both `.dmg`s; Cutroom is installed in /Applications from the
+  arm64 one, opens with a double-click and passes the packaged-app test there.
 - **Still to check by hand on the Mac** (section 6): real footage and devices, the hardware encoder,
-  the `.dmg`, the microphone. Phase 5 (notarized release, bundled FFmpeg) is waiting on you (section 11).
+  an export from the installed app, the microphone. Phase 5 (notarized release, bundled FFmpeg) is waiting on you (section 11).
 
 ---
 
@@ -129,7 +131,7 @@ hardware. Tick these off; anything that fails is worth a GitHub issue or a messa
 - [ ] Speech: `brew install whisper-cpp`, download a model in the app, transcribe a real clip.
 - [ ] Record a voice-over (● Record voice-over): macOS asks for the microphone once; check the take lines up with the picture.
 - [ ] AI control from the real Claude Desktop / Claude Code.
-- [ ] `npm run dist:mac` builds the `.dmg`, and the installed app starts and exports.
+- [ ] `npm run dist:mac` builds the `.dmg`, and the installed app starts and exports. *(Built, installed and starts — 2 Nov; exporting from it not tried yet.)*
 - [ ] Colour: load a real `.cube` LUT from a grading pack; check the preview and the export look the same.
 - [ ] Noise reduction on a real noisy voice recording (use **Listen**); stabilize a real handheld clip.
 - [ ] Move a project's media to another drive, reopen, and use **Manage… → Relink missing from a folder**.

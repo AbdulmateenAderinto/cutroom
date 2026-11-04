@@ -179,7 +179,7 @@ Legend: ✅ works and has automated tests · ☑️ works, checked by hand or in
 
 | Feature | Status | Notes |
 |---|---|---|
-| `npm run dist:mac` → arm64 and Intel `.dmg` (electron-builder, ad-hoc signed) | ☑️ | Configured; **not built yet** — a `.dmg` can only be made on macOS |
+| `npm run dist:mac` → arm64 and Intel `.dmg` (electron-builder, ad-hoc signed) | ☑️ | Built on an Apple Silicon Mac (2 Nov 2026; both `.dmg`s, ~130 MB each). The arm64 one installed by copying from the mounted `.dmg` to /Applications; the installed app opens with a double-click and passes `npm run test:packaged` (`CUTROOM_PACKAGED_APP=/Applications/Cutroom.app/Contents/MacOS/Cutroom`), also with Finder's minimal PATH. The Intel `.dmg` hasn't been run. Uses Electron's default icon (no app icon yet) |
 | Packaged app layout (code in `app.asar`) starts, finds FFmpeg, AI bridge runs from inside it | ✅ | `npm run test:packaged`: passes on Linux and on macOS (arm64, the `dist:dir` .app) |
 | GitHub Actions workflow: macOS tests + `.dmg` build + packaged-app test | ☑️ | Manual trigger (or `v*` tag); not run yet |
 | Notarization / Developer ID signing, auto-update, bundled FFmpeg | ❌ | Needs an Apple Developer account; FFmpeg licensing decision |
@@ -328,13 +328,15 @@ progress/result screens, missing-media state and the gap rendering.
 (`npm run dist:dir` + `npm run test:packaged`). That run found and fixed FFmpeg 9 differences (output
 colour tags, ProRes sound rounding) and the move of zscale/vid.stab/rubberband to `ffmpeg-full`
 (commit `6212064`). The MCP steps added after it (versions, export queue, proxy mode, media manager)
-also pass there: 22/22 at commit `1dd9b41`.
+also pass there: 22/22 at commit `1dd9b41`. On 2 Nov the `.dmg` was built and installed there (see Packaging).
 
 **Not verified yet:**
 - macOS behaviour the automated tests don't reach: the native menus and their shortcuts, file
   dialogs (tests replace them), the window-close prompt, HEVC hardware decoding with real footage.
-- The `.dmg` itself, and a real VideoToolbox hardware encode (no test encodes with it; the tests only
-  check its arguments and that it is refused where unavailable).
+- An export from the installed app (the packaged test checks start-up, FFmpeg and the AI bridge, not
+  exporting), and the Intel `.dmg`.
+- A real VideoToolbox hardware encode (no test encodes with it; the tests only check its arguments and
+  that it is refused where unavailable). On an Apple Silicon Mac its test encode works, so it is offered.
 - Playback smoothness with real camera footage (4K, long GOP, high bitrate) and long timelines,
   and with picture-in-picture (two videos decoding at once).
 - Real phone footage (VFR, HDR, Dolby Vision, rotation variants), MOV files from cameras, 44.1 kHz or 5.1 audio.
