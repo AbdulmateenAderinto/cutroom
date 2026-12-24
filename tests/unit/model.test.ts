@@ -198,6 +198,22 @@ describe('export plan', () => {
     expect(plan.totalFrames).toBe(60);
   });
 
+  it('hardware decoding options go before each video file only, never before sound inputs', () => {
+    let p = ops.addMedia(createProject(), [media('a', 2)]);
+    p = ops.addClip(p, 'a')!.project;
+    const s = { outputPath: '/o.mp4', width: 1920, height: 1080, frameRate: R30, canvasMapping: 'fit' as const, videoBitrateMbps: 8, x264Preset: 'fast' as const, audioBitrateKbps: 192 };
+    const soft = buildExportPlan(p, s, '/o.mp4.partial', (m) => m.path).args;
+    const hard = buildExportPlan(p, s, '/o.mp4.partial', (m) => m.path, { hwDecode: ['-hwaccel', 'videotoolbox'] }).args;
+    expect(soft).not.toContain('-hwaccel');
+    const inputs = hard.flatMap((a, i) => (a === '-i' ? [i] : []));
+    // The clip is read twice: picture (hardware decoded) and sound (no -hwaccel).
+    expect(hard.filter((a) => a === '-hwaccel')).toHaveLength(1);
+    const hw = hard.indexOf('-hwaccel');
+    expect(hard[hw + 1]).toBe('videotoolbox');
+    expect(inputs.find((i) => i > hw)).toBe(inputs[0]);
+    expect(hard.filter((a) => a !== '-hwaccel' && a !== 'videotoolbox')).toEqual(soft);
+  });
+
   it('segment frame counts sum to the rounded total (no cumulative drift)', () => {
     let p = ops.addMedia(createProject(), [media('a', 100)]);
     p = ops.addClip(p, 'a')!.project;

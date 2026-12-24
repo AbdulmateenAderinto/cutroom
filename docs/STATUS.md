@@ -40,6 +40,8 @@ Legend: ✅ works and has automated tests · ☑️ works, checked by hand or in
 | H.264 in QuickTime .mov (`avc1`) | ✅ | |
 | Apple ProRes 422 / 422 HQ in .mov with PCM sound (for Final Cut Pro) | ✅ | 10-bit 4:2:2, `apcn`/`apch`, every frame decoded. **Not yet opened in Final Cut Pro** |
 | Apple device presets: H.264 1080p, HEVC 1080p, HEVC 4K, Messages/AirDrop 720p, hardware HEVC, ProRes 422 / HQ | ✅ | |
+| Hardware decoding (VideoToolbox) for exports and preview copies | ☑️ | `-hwaccel videotoolbox` on a Mac whose FFmpeg has it (`CUTROOM_SOFTWARE_DECODE=1` turns it off); a failed hardware-decoded preview copy is redone in software. Checked by hand with FFmpeg 9.0.2 on an M2 Pro (Sony 4K 59.94p HEVC 10-bit 4:2:2): 1080p H.264 encode 16.2 s → 8.4 s, output identical (same MD5), 10-bit frames identical, unsupported codecs fall back to software. **Not yet checked through the app itself** |
+| Sony XAVC (HEVC/H.264 + PCM sound in MP4/MOV) previews the original on macOS | ☑️ | No full-size remuxed copy any more (it was ~4 GB a minute of 4K). Electron 44 on an M2 Pro played originals and copies with 16/24-bit big- and little-endian PCM, with sound and seeking. Older projects are rechecked when opened. Other platforms still remux |
 | Hardware encoding (VideoToolbox) | ☑️ | Offered only after a test encode succeeds. On an Apple Silicon Mac the test encode works and the option is offered; **a full export with it hasn't been checked yet** (Linux: correctly shown as unavailable) |
 | Explicit fit/crop when output aspect ≠ canvas | ✅ | Export is blocked until you choose |
 | Size estimate, progress, cancel, readable errors | ✅ | |

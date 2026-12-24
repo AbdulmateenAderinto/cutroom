@@ -23,4 +23,12 @@ describe('preview copies', () => {
     expect(a[a.indexOf('-i') + 1]).toBe('/in/a.mov');
     expect(a[a.length - 1]).toBe('/out/x.mp4');
   });
+
+  it('hardware decoding is used for transcoded copies only (a remux copies the picture as-is)', () => {
+    const hw = ['-hwaccel', 'videotoolbox'];
+    const t = proxyArgs('/in/a.mov', info(3840, 2160), 'transcode', '/out/x.mp4', undefined, true, hw);
+    expect(t.slice(t.indexOf('-hwaccel'), t.indexOf('-i') + 2)).toEqual(['-hwaccel', 'videotoolbox', '-i', '/in/a.mov']);
+    expect(proxyArgs('/in/a.mov', info(3840, 2160), 'remux', '/out/x.mp4', undefined, false, hw)).not.toContain('-hwaccel');
+    expect(proxyArgs('/in/a.mov', info(3840, 2160), 'transcode', '/out/x.mp4')).not.toContain('-hwaccel');
+  });
 });

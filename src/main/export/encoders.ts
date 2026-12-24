@@ -46,6 +46,30 @@ async function probe(): Promise<EncoderAvailability> {
   });
 }
 
+let hwDecode: Promise<string[]> | null = null;
+
+/**
+ * FFmpeg input options for hardware video decoding: `-hwaccel videotoolbox` on a Mac whose FFmpeg
+ * build has it, else none. Decoded frames are copied back to ordinary memory, so every filter
+ * works as before, and FFmpeg decodes in software by itself when the hardware can't handle a
+ * file (an old codec, an odd size). Set CUTROOM_SOFTWARE_DECODE=1 to turn it off.
+ */
+export function hardwareDecodeArgs(): Promise<string[]> {
+  hwDecode ??= new Promise((resolve) => {
+    if (process.platform !== 'darwin' || process.env.CUTROOM_SOFTWARE_DECODE === '1') return resolve([]);
+    let bin: string;
+    try {
+      bin = ffmpegPath();
+    } catch {
+      return resolve([]);
+    }
+    execFile(bin, ['-hide_banner', '-hwaccels'], { timeout: 15_000 }, (err, out) => {
+      resolve(!err && /^\s*videotoolbox\s*$/m.test(String(out)) ? ['-hwaccel', 'videotoolbox'] : []);
+    });
+  });
+  return hwDecode;
+}
+
 let filterList: Promise<string> | null = null;
 /** The filters this FFmpeg build has (`ffmpeg -filters`, read once). */
 function filters(): Promise<string> {
