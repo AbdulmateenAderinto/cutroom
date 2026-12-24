@@ -65,6 +65,7 @@ const exportProps = {
   path: str('absolute output path ending in .mp4 or .mov'),
   codec: str('h264 (default), hevc (H.265, tagged for Apple devices) or prores (ProRes 422, .mov only)', { enum: ['h264', 'hevc', 'prores'] }),
   prores_hq: bool('ProRes 422 HQ instead of standard ProRes 422'),
+  ten_bit: bool('HEVC only: 10-bit (Main 10) instead of 8-bit; keeps the gradations of 10-bit camera footage and LUTs. ProRes is always 10-bit, H.264 always 8-bit'),
   width: num('output width (even)'),
   height: num('output height (even)'),
   frame_rate: num('frames per second'),

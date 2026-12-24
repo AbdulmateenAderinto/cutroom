@@ -36,10 +36,12 @@ Legend: ✅ works and has automated tests · ☑️ works, checked by hand or in
 | Constant quality (CRF 12–35) | ✅ | |
 | Export a marked range (I / O on the timeline, Alt+X clears) | ✅ | Frame-exact: same frames as the full export |
 | Presets: 5 built-in, save your own (stored on this computer), delete | ✅ | Sizes by short edge, so presets keep the canvas shape |
-| HEVC (H.265) export tagged `hvc1` (what QuickTime, Photos, iOS and Apple TV need), in .mp4 or .mov | ✅ | Checked with ffprobe: Main, 8-bit 4:2:0, BT.709, AAC-LC, moov before mdat; every frame decoded. **Not yet played on a real iPhone/Apple TV** |
+| HEVC (H.265) export tagged `hvc1` (what QuickTime, Photos, iOS and Apple TV need), in .mp4 or .mov | ✅ | Checked with ffprobe: Main, 8-bit 4:2:0 (or Main 10, 10-bit), BT.709, AAC-LC, moov before mdat; every frame decoded. **Not yet played on a real iPhone/Apple TV** |
 | H.264 in QuickTime .mov (`avc1`) | ✅ | |
 | Apple ProRes 422 / 422 HQ in .mov with PCM sound (for Final Cut Pro) | ✅ | 10-bit 4:2:2, `apcn`/`apch`, every frame decoded. **Not yet opened in Final Cut Pro** |
-| Apple device presets: H.264 1080p, HEVC 1080p, HEVC 4K, Messages/AirDrop 720p, hardware HEVC, ProRes 422 / HQ | ✅ | |
+| 10-bit export: ProRes 422/HQ and HEVC Main 10 (4:2:0, `hvc1`; software libx265 or the Mac hardware encoder) keep 10-bit sources at 10 bits through LUTs, colour sliders, curves, blur, masks, keys, animation, transitions, overlays and captions (16-bit RGB, 10-bit 4:2:2 between steps). The HEVC option is on by default when the project has 10-bit footage | ✅ | A 128-level 10-bit ramp through a steep LUT comes out with all 128 levels (an 8-bit chain leaves ~32 bands). **The hardware 10-bit HEVC encoder hasn't been run through the app yet**, see the Mac check in the PR |
+| LUTs on 16-bit RGB in every export and preview copy | ✅ | Even an 8-bit H.264 export now keeps ~4× more steps after a steep LUT, because the source isn't rounded to 8 bits first |
+| Apple device presets: H.264 1080p, HEVC 1080p, HEVC 4K, HEVC 10-bit 4K master, Messages/AirDrop 720p, hardware HEVC (8-bit and 10-bit), ProRes 422 / HQ | ✅ | |
 | Hardware decoding (VideoToolbox) for exports and preview copies | ☑️ | `-hwaccel videotoolbox` on a Mac whose FFmpeg has it (`CUTROOM_SOFTWARE_DECODE=1` turns it off); a failed hardware-decoded preview copy is redone in software. Checked by hand with FFmpeg 9.0.2 on an M2 Pro (Sony 4K 59.94p HEVC 10-bit 4:2:2): 1080p H.264 encode 16.2 s → 8.4 s, output identical (same MD5), 10-bit frames identical, unsupported codecs fall back to software. **Not yet checked through the app itself** |
 | Sony XAVC (HEVC/H.264 + PCM sound in MP4/MOV) previews the original on macOS | ☑️ | No full-size remuxed copy any more (it was ~4 GB a minute of 4K). Electron 44 on an M2 Pro played originals and copies with 16/24-bit big- and little-endian PCM, with sound and seeking. Older projects are rechecked when opened. Other platforms still remux |
 | Hardware encoding (VideoToolbox) | ☑️ | Offered only after a test encode succeeds. On an Apple Silicon Mac the test encode works and the option is offered; **a full export with it hasn't been checked yet** (Linux: correctly shown as unavailable) |
@@ -173,7 +175,7 @@ Legend: ✅ works and has automated tests · ☑️ works, checked by hand or in
 | Export colours match the shared maths (`applyColor`) | ✅ | SD BT.601, HD BT.709 and photo sources, 9 settings incl. hue, lightness and curves: within 4/255 |
 | Preview (SVG `feColorMatrix` in sRGB) matches the export | ✅ | 5 slider settings and a curves preset compared: within 3–5/255, same as with no adjustment |
 | HDR (PQ/HDR10 and HLG) video tone-mapped to SDR BT.709, on by default (Media → Picture to turn off) | ✅ | zscale + Mobius curve, HDR reference white (203 nits) = SDR white. Preview copy and export use the same chain (within 7/255). **Not tried with real iPhone HLG/Dolby Vision footage yet**; needs an FFmpeg with zscale (Homebrew's `ffmpeg-full`; the plain `ffmpeg` formula lacks it; checked before export) |
-| 3D LUTs (.cube) per media file, before the clip's own colour | ✅ | Copied into the app's LUT folder under a hash name; FFmpeg `lut3d` (tetrahedral) in both the preview copy and the export (within 8/255). A project file can't smuggle anything else into the filter graph (the name is checked) |
+| 3D LUTs (.cube) per media file, before the clip's own colour | ✅ | Copied into the app's LUT folder under a hash name; FFmpeg `lut3d` (tetrahedral, on 16-bit RGB) in both the preview copy and the export (within 8/255). A project file can't smuggle anything else into the filter graph (the name is checked) |
 | Selective colour (change only the reds…), colour wheels, scopes | ❌ | |
 | AI tool `set_color` | ✅ | |
 
@@ -365,7 +367,7 @@ also pass there: 22/22 at commit `1dd9b41`. On 2 Nov the `.dmg` was built and in
 - **HDR / colour:** HDR (PQ/HLG) files can be tone-mapped to SDR per media file (needs FFmpeg's
   `zscale`); untouched HDR files are flagged and look wrong. **Not tried with real iPhone HDR footage.** Sources are
   interpreted like the preview (tag, else SD by size; on macOS SD primaries are converted) and
-  exported as BT.709. 10-bit sources are exported as 8-bit. Other matrices and primaries (e.g. BT.2020
+  exported as BT.709. 10-bit sources keep 10 bits in ProRes and 10-bit HEVC exports (H.264 and 8-bit HEVC round to 8 bits, once, at the end). Other matrices and primaries (e.g. BT.2020
   SDR) are passed through unconverted. On macOS:
   - An untagged 704×576 clip is shown with EBU (PAL) primaries but exported as SMPTE-C (a small hue difference).
   - Software-decoded clips (very small, or 4:4:4) follow Chromium's "below 720 lines" rule. For untagged
@@ -409,7 +411,8 @@ also pass there: 22/22 at commit `1dd9b41`. On 2 Nov the `.dmg` was built and in
   are stepped (a clip split into parts of increasing/decreasing speed), not a continuous curve.
 - **Colour:** adjustments work on gamma-encoded RGB (like most simple editors), not in linear light, so
   exposure is a gain on the encoded values rather than a physical exposure change. A clip with colour
-  adjustments goes through 8-bit RGB in the export (slightly more banding in smooth gradients). No
+  adjustments goes through 8-bit RGB in an 8-bit export, and 16-bit RGB in a 10-bit one. The preview
+  itself is 8-bit (Chromium), so it can show bands the 10-bit export doesn't have. No
   per-shot colour matching.
 - **Titles:** fonts are the ones installed on the computer (a fallback is used if one is missing), so a
   project can look different on another Mac. Text is drawn at the output resolution, so export is sharp;
