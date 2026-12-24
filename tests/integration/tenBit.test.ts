@@ -120,3 +120,62 @@ describe('10-bit export', () => {
     expect(levels(s.outputPath, 3.5)).toBeGreaterThan(100); // second clip, animated path
   });
 });
+
+describe('full-range 10-bit sources (Sony S-Log3 clips are flagged full range)', () => {
+  let FULL: MediaRef;
+  let ident: NonNullable<MediaRef['input']>['lut'];
+  beforeAll(async () => {
+    const file = path.join(FIXTURE_DIR, 'full-range-10bit-422.mp4');
+    if (!existsSync(file)) {
+      // RGB 192, 96, 64 as full-range BT.709 10-bit 4:2:2, untagged matrix (HD size, so BT.709), range flagged pc (like the Sony files).
+      // Y'CbCr written directly (full-range codes, computed from RGB with BT.709 weights): FFmpeg's
+      // own RGB → full-range conversion can silently produce limited-range codes.
+      execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=1280x720:r=30:d=1,format=yuv422p10le',
+        '-vf', 'geq=lum=458.5:cb=403.3:cr=710,setparams=range=pc',
+        '-c:v', 'libx265', '-x265-params', 'lossless=1:log-level=error', '-pix_fmt', 'yuv422p10le', '-color_range', 'pc', file]);
+    }
+    FULL = await mediaRefFor(file);
+    const rows: string[] = [];
+    for (let b = 0; b < 2; b++) for (let g = 0; g < 2; g++) for (let r = 0; r < 2; r++) rows.push(`${r} ${g} ${b}`);
+    const cube = path.join(work, 'identity.cube');
+    writeFileSync(cube, `LUT_3D_SIZE 2\n${rows.join('\n')}\n`);
+    ident = importLut(cube);
+  });
+
+  /**
+   * Mean RGB (0–255) of the first frame, computed here from the raw limited-range BT.709 codes:
+   * FFmpeg's own 10-bit → RGB readback is off by a level or two, which would hide a real error.
+   */
+  function rgb(file: string): number[] {
+    const raw = execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1',
+      '-f', 'rawvideo', '-pix_fmt', 'yuv422p10le', '-'], { maxBuffer: 1 << 26 });
+    const px = new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2);
+    const n = 1280 * 720;
+    const mean = (a: number, b: number) => { let t = 0; for (let k = a; k < b; k++) t += px[k]; return t / (b - a); };
+    const y = (mean(0, n) - 64) / 876;
+    const cb = (mean(n, n + n / 2) - 512) / 896;
+    const cr = (mean(n + n / 2, 2 * n) - 512) / 896;
+    const r = y + 1.5748 * cr;
+    const b = y + 1.8556 * cb;
+    const g = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
+    return [r, g, b].map((v) => v * 255);
+  }
+
+  for (const [name, codec, how] of [
+    ['plain, 8-bit H.264', 'h264', 'plain'], ['plain, ProRes', 'prores', 'plain'],
+    ['colour sliders, ProRes', 'prores', 'sliders'], ['LUT, ProRes', 'prores', 'lut'], ['LUT, H.264', 'h264', 'lut'],
+  ] as const) {
+    it(`keeps its colours (full-range chroma converted, not over-saturated): ${name}`, async () => {
+      expect(FULL.info.colorRange).toBe('pc');
+      const m: MediaRef = how === 'lut' ? { ...FULL, input: { lut: ident } } : FULL;
+      let p = addMedia({ ...createProject('full'), canvas: { width: 1280, height: 720, preset: 'custom' }, frameRate: R30 }, [m]);
+      p = addClip(p, m.id)!.project;
+      // A slider move that changes nothing visible sends the clip through the RGB path.
+      if (how === 'sliders') p = setColor(p, p.sequence.items[0].id, { lightness: 0.001 });
+      const s = { ...settings(`full-range-${codec}-${how}.${codec === 'prores' ? 'mov' : 'mp4'}`, { codec, rateControl: 'crf', crf: 12 }), width: 1280, height: 720 };
+      const r = await runExport(p, s);
+      expect(r.status, JSON.stringify(r).slice(0, 800)).toBe('done');
+      rgb(s.outputPath).forEach((v, i) => expect(Math.abs(v - [192, 96, 64][i]), `channel ${i}: ${v}`).toBeLessThanOrEqual(1.5));
+    });
+  }
+});
