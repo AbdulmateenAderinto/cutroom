@@ -29,6 +29,17 @@ function previewMode(m: MediaRef): MediaInfo['preview'] {
   return videoPreviewMode({ ext, container: m.info.container, videoCodec: m.info.videoCodec, audioCodec: m.info.audioCodec, platform: window.cutroom.platform });
 }
 
+/**
+ * The preview plays this file itself on macOS and shows it wrongly (see fullRangePreviewFix):
+ * full-range HEVC (Sony S-Log3 clips are flagged full range). Copies made by FFmpeg (preview
+ * copies, proxies) are limited range and shown correctly.
+ */
+export function needsFullRangeFix(m: MediaRef): boolean {
+  if (window.cutroom.platform !== 'darwin' || (m.info.kind ?? 'video') !== 'video') return false;
+  if (m.info.colorRange !== 'pc' || m.info.videoCodec !== 'hevc') return false;
+  return previewUrl(m) === window.cutroom.mediaUrl(m.path);
+}
+
 /** Proxy mode: video larger than 960×540 gets a smaller copy (kept under "low:<id>" in proxies). */
 export function wantsLowProxy(m: MediaRef): boolean {
   return (m.info.kind ?? 'video') === 'video' && (Math.max(m.info.displayWidth, m.info.displayHeight) > 960 || Math.min(m.info.displayWidth, m.info.displayHeight) > 540);

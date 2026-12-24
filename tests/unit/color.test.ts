@@ -62,3 +62,25 @@ describe('colour adjustments', () => {
     expect(isNeutral(undefined)).toBe(true);
   });
 });
+
+describe('full-range HEVC preview fix (macOS)', () => {
+  it('turns what the macOS preview shows back into the file\'s real colours', async () => {
+    const { fullRangePreviewFix } = await import('../../src/shared/color');
+    const F = fullRangePreviewFix();
+    // RGB from Y'CbCr codes with luma/chroma scales (full range: 1023; what the preview uses: 876/896, no black offset).
+    const rgb = (y: number, cb: number, cr: number, sy: number, sc: number) => {
+      const Y = y / sy;
+      const Cb = (cb - 512) / sc;
+      const Cr = (cr - 512) / sc;
+      const R = Y + 1.5748 * Cr;
+      const B = Y + 1.8556 * Cb;
+      return [R, (Y - 0.2126 * R - 0.0722 * B) / 0.7152, B];
+    };
+    for (const [y, cb, cr] of [[458.5, 403.3, 710], [300, 600, 450], [700, 512, 512]]) {
+      const shown = rgb(y, cb, cr, 876, 896);
+      const real = rgb(y, cb, cr, 1023, 1023);
+      const fixed = F.map((row) => row[0] * shown[0] + row[1] * shown[1] + row[2] * shown[2]);
+      fixed.forEach((v, i) => expect(v).toBeCloseTo(real[i], 6));
+    }
+  });
+});

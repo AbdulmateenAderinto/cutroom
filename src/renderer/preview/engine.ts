@@ -33,9 +33,9 @@ import {
 } from '../../shared/model';
 import { type Ticks, TICKS_PER_SECOND, frameDuration, secondsToTicks, snapToFrame, ticksToSeconds } from '../../shared/time';
 import { evalAnimation } from '../../shared/animation';
-import { clipColor, svgCurveTables, svgMatrix } from '../../shared/color';
+import { NEUTRAL, clipColor, fullRangePreviewFix, svgCurveTables, svgMatrix } from '../../shared/color';
 import { cssMask } from '../../shared/effects';
-import { previewUrl } from './mediaUrl';
+import { needsFullRangeFix, previewUrl } from './mediaUrl';
 import { overlayEnd, overlayLayout, overlays } from '../../shared/overlays';
 
 /** Which preview copies are ready, and proxy mode (changes when one finishes, so the preview can show it). */
@@ -297,7 +297,7 @@ class PreviewEngine {
       setVideoGain(el, clip.muted ? 0 : clip.volume * mix);
       setEq(el, clip.audioFx);
     }
-    this.colorFilter(el, clip, (r.w / cw) * (el.parentElement?.clientWidth ?? 0));
+    this.colorFilter(el, clip, (r.w / cw) * (el.parentElement?.clientWidth ?? 0), needsFullRangeFix(m));
     this.maskStyle(el, clip);
   }
 
@@ -309,12 +309,13 @@ class PreviewEngine {
    * export's transform), the curves as feComponentTransfer tables (the export's tables), then the
    * blur (feGaussianBlur, edges duplicated like FFmpeg's gblur; the filter region is the element's
    * own box, so nothing spills outside the picture, as in the export). `widthPx`: the element's
-   * width on screen, for the blur radius (a fraction of the picture width).
+   * width on screen, for the blur radius (a fraction of the picture width). `rangeFix`: the element
+   * plays full-range HEVC that macOS shows too bright and saturated; the matrix undoes that first.
    */
-  private colorFilter(el: HTMLElement, clip: ClipItem, widthPx = 0) {
+  private colorFilter(el: HTMLElement, clip: ClipItem, widthPx = 0, rangeFix = false) {
     const adj = clipColor(clip);
     const blurPx = (clip.effects?.blur ?? 0) * widthPx;
-    if (!adj && blurPx <= 0) {
+    if (!adj && blurPx <= 0 && !rangeFix) {
       if (el.style.filter) el.style.filter = '';
       return;
     }
@@ -349,7 +350,7 @@ class PreviewEngine {
       this.filters.set(el, f);
       el.dataset.colorFilter = filter.id;
     }
-    const values = adj ? svgMatrix(adj) : '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0';
+    const values = adj || rangeFix ? svgMatrix(adj ?? NEUTRAL, rangeFix ? fullRangePreviewFix() : undefined) : '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0';
     if (f.matrix.getAttribute('values') !== values) f.matrix.setAttribute('values', values);
     const tables = adj ? svgCurveTables(adj) : null;
     [...f.transfer.children].forEach((fn, i) => {
