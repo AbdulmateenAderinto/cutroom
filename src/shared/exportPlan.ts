@@ -36,6 +36,7 @@ import {
 import { type ResolvedTransition, dipColour, isDip, resolveTransitions, transitionMix, xfadeName, zoomScale } from './transitions';
 import { clipColor, ffmpegCurves, ffmpegMixer } from './color';
 import { ffmpegAudioFx } from './audioFx';
+import { type PreStep, preStep, preStepFile } from './cameraLog';
 import { ffmpegMaskAlpha } from './effects';
 import { overlayLayout, overlays } from './overlays';
 import {
@@ -395,7 +396,23 @@ export function sourceColorSteps(info: MediaInfo, platform: PreviewPlatform) {
 
 /** A media file whose picture goes through an input transform (tone mapping and/or a LUT). */
 export function hasInputTransform(m: MediaRef): boolean {
-  return m.info.kind === 'video' && (!!(m.input?.toneMap && m.info.isHDR) || !!m.input?.lut || !!m.input?.key);
+  return m.info.kind === 'video' && (!!(m.input?.toneMap && m.info.isHDR) || !!m.input?.lut || !!m.input?.look || !!inputPreStep(m) || !!m.input?.key);
+}
+
+/**
+ * The built-in step before the LUTs (gains in linear light, S-Log3 → F-Log2), or null. Not for
+ * tone-mapped HDR: there the picture is no longer camera log or Rec.709 code values.
+ */
+export function inputPreStep(m: MediaRef): PreStep | null {
+  if (m.info.kind !== 'video' || !m.input || (m.input.toneMap && m.info.isHDR)) return null;
+  return preStep({ log: m.input.log, toFLog2: m.input.toFLog2, gains: m.input.gains });
+}
+
+/** The LUT files a media file's input transform reads from the LUT folder, in order. */
+export function inputLutFiles(m: MediaRef): string[] {
+  if (m.info.kind !== 'video') return [];
+  const pre = inputPreStep(m);
+  return [pre ? preStepFile(pre) : '', m.input?.lut?.file ?? '', m.input?.look?.file ?? ''].filter(Boolean);
 }
 
 /** A chroma-keyed file: its picture has transparency (preview copy: VP9 with alpha in WebM). */
@@ -409,7 +426,9 @@ export function inputRecipe(m: MediaRef): string {
   const k = m.input?.key;
   return [
     m.input?.toneMap && m.info.isHDR ? 'tm1' : '',
+    inputPreStep(m) ? `pre:${preStepFile(inputPreStep(m)!)}` : '',
     m.input?.lut ? `lut:${m.input.lut.file}` : '',
+    m.input?.look ? `look:${m.input.look.file}` : '',
     k && isKeyed(m) ? `key:${k.color}:${k.similarity}:${k.blend}` : '',
   ].filter(Boolean).join('|');
 }
@@ -421,7 +440,9 @@ export function inputRecipe(m: MediaRef): string {
  *  - tone mapping (HDR10/PQ or HLG): to linear light with HDR reference white (203 nits, ITU-R
  *    BT.2408) as SDR white, BT.2020 → BT.709 primaries, the Mobius curve (keeps colours up to
  *    reference white nearly unchanged, rolls off highlights), back to the BT.709 transfer;
- *  - LUT: FFmpeg lut3d (tetrahedral) on that RGB. FFmpeg reads the LUT by its bare file name,
+ *  - built-in step (shared/cameraLog.ts): gains in linear light and/or S-Log3 → F-Log2, written
+ *    by Cutroom as a 65-point LUT (cr-….cube) and applied like the LUTs below;
+ *  - LUT, then the second LUT (look): FFmpeg lut3d (tetrahedral) on that RGB. FFmpeg reads the LUT by its bare file name,
  *    so it must run in the LUT folder (cwd): the name is a hex hash, so nothing needs escaping.
  *    It works on 16-bit RGB so 10-bit sources reach it unrounded (an 8-bit input to a strong
  *    LUT, such as S-Log3 to Rec.709, turns each 8-bit step into a visible band). An 8-bit
@@ -440,9 +461,12 @@ export function inputTransformChain(m: MediaRef, platform: PreviewPlatform): str
     const c = sourceColorSteps(info, platform);
     chain = `${c.tagSource}${c.toBt709}scale=in_color_matrix=${c.matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${c.range},format=rgb48le,`;
   }
-  if (m.input?.lut) {
-    if (!/^[0-9a-f]{40}\.cube$/.test(m.input.lut.file)) throw new Error(`Unexpected LUT file name for ${m.name}.`);
-    chain += `lut3d=file=${m.input.lut.file}:interp=tetrahedral,format=rgb48le,`;
+  const pre = inputPreStep(m);
+  if (pre) chain += `lut3d=file=${preStepFile(pre)}:interp=tetrahedral,format=rgb48le,`;
+  for (const l of [m.input?.lut, m.input?.look]) {
+    if (!l) continue;
+    if (!/^[0-9a-f]{40}\.cube$/.test(l.file)) throw new Error(`Unexpected LUT file name for ${m.name}.`);
+    chain += `lut3d=file=${l.file}:interp=tetrahedral,format=rgb48le,`;
   }
   if (isKeyed(m)) {
     // Ends in RGBA: keyed pixels are transparent.

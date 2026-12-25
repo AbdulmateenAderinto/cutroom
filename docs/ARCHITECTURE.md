@@ -118,6 +118,16 @@ file is read, by one FFmpeg chain (`inputTransformChain`) that ends in BT.709 RG
 it at the start of the clip's chain; the preview plays a preview copy made with the same chain
 (keyed by the recipe), so they agree. LUTs live in the app's LUT folder as `<sha1>.cube` and FFmpeg
 runs with that folder as its working directory, so the filter graph only ever contains a hex name.
+A LUT picked from the person's LUT folder is a symbolic link there, not a copy, and its content is
+hashed again at each use. Order: gains → F-Log2 → LUT → look.
+
+**Camera log** (`shared/cameraLog.ts`): S-Log3 / S-Gamut3.Cine is recognised from Sony's sidecar XML
+(`C0274M01.XML`; the video isn't tagged) and stored as `MediaInfo.camera` and `MediaInput.log`.
+`preStep` is the built-in step before the LUTs: gains in linear light (white balance, exposure; gamma
+2.4 for standard clips) and S-Log3 → F-Log2 / F-Gamut from the published formulas, with colours at the
+edge of F-Gamut eased inside it. It is written to the LUT folder as `cr-….cube` (65 points, all its
+settings and a version in the name) and runs through the same `lut3d`. Bump `PRE_VERSION` when the
+maths changes. Freeze frames bake the transform in; reversed and stabilized copies inherit it.
 
 **Transitions**: crossfade, wipes, slides and zoom are one `xfade` segment over the window
 (`transition=fade|wipeleft|…|slidedown`); zoom also scales each clip per frame through the animated

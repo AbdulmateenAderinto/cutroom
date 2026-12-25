@@ -20,7 +20,7 @@ export type Selection =
   | { kind: 'overlay'; id: string } // clip on an overlay video track (V2+)
   | { kind: 'marker'; id: string } // timeline marker
   | null;
-export type DialogName = 'export' | 'shortcuts' | 'ai' | 'speech' | 'media' | 'versions' | 'queue' | null;
+export type DialogName = 'export' | 'shortcuts' | 'ai' | 'speech' | 'media' | 'versions' | 'queue' | 'log' | null;
 
 export interface Toast {
   id: number;

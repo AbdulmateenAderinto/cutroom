@@ -15,13 +15,13 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { inputRecipe, inputTransformChain, isKeyed, sourceColorSteps } from '../../shared/exportPlan';
+import { inputLutFiles, inputRecipe, inputTransformChain, isKeyed, sourceColorSteps } from '../../shared/exportPlan';
 import type { MediaInfo, MediaInput, MediaRef } from '../../shared/model';
 import { ticksToSeconds } from '../../shared/time';
 import { hardwareDecodeArgs } from '../export/encoders';
 import { ffmpegPath } from './ffbin';
 import { getConvertDir, heicToJpeg, isHeic } from './heic';
-import { ensureLut, getLutDir } from './luts';
+import { ensureInputLuts, getLutDir } from './luts';
 
 const VERSION = 1; // bump to invalidate cached copies after changing the recipes below
 
@@ -101,8 +101,8 @@ export function makeProxy(dir: string, file: string, info: MediaInfo, onProgress
   const mode = recipe ? 'transcode' : info.preview;
   if (!mode || mode === 'native') return Promise.resolve(file);
   if (mode === 'image' && isHeic(file)) return heicToJpeg(getConvertDir() ?? path.join(dir, '..', 'converted'), file);
-  if (input?.lut) {
-    const problem = ensureLut(input.lut);
+  if (input) {
+    const problem = ensureInputLuts({ info, input, name: path.basename(file) });
     if (problem) return Promise.reject(new Error(problem));
   }
   const out = proxyPath(dir, file, mode, recipe);
@@ -130,7 +130,7 @@ function run(dir: string, file: string, info: MediaInfo, mode: NonNullable<Media
   const partial = `${out}.partial${path.extname(out)}`;
   const total = ticksToSeconds(info.duration);
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegPath(), proxyArgs(file, info, mode, partial, input, low, hwDecode), { stdio: ['ignore', 'pipe', 'pipe'], cwd: input?.lut ? getLutDir() : undefined });
+    const p = spawn(ffmpegPath(), proxyArgs(file, info, mode, partial, input, low, hwDecode), { stdio: ['ignore', 'pipe', 'pipe'], cwd: inputLutFiles({ info, input } as MediaRef).length ? getLutDir() : undefined });
     let err = '';
     p.stderr.on('data', (d) => {
       err = (err + d.toString()).slice(-10000);

@@ -3,7 +3,7 @@
  * All heavy work (ffprobe, thumbnails, export) runs in child processes, never on the UI thread.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, Menu, type MenuItemConstructorOptions, app, dialog, ipcMain, session, shell, systemPreferences } from 'electron';
 import type { MenuAction } from '../preload/api';
@@ -20,7 +20,8 @@ import { SUPPORTED_EXTENSIONS, probeMedia } from './media/probe';
 import { makeProxy } from './media/proxy';
 import { setConvertDir } from './media/heic';
 import { makeFreezeFrame, makeReversed, makeStabilized } from './media/derived';
-import { importLut, setLutDir } from './media/luts';
+import { importLut, linkLut, listLutFolder, setLutDir } from './media/luts';
+import { readCameraProfile } from './media/cameraXml';
 import { collectFiles, findInFolder } from './media/manage';
 import { thumbnailDataUrl } from './media/thumbnails';
 import { noiseFloor, waveformPeaks } from './media/waveform';
@@ -203,8 +204,8 @@ function registerIpc() {
     projectPath ? path.join(path.dirname(projectPath), 'Cutroom Media') : path.join(app.getPath('userData'), 'derived');
   const wrap = (job: Promise<string>) =>
     job.then((out) => ({ ok: true as const, path: out })).catch((err) => ({ ok: false as const, error: (err as Error).message }));
-  ipcMain.handle('media:freeze', (_e, p: string, info: MediaInfo, at: number, projectPath: string | null) =>
-    wrap(makeFreezeFrame(derivedDir(projectPath), p, info, at)),
+  ipcMain.handle('media:freeze', (_e, p: string, info: MediaInfo, at: number, projectPath: string | null, input?: MediaInput) =>
+    wrap(makeFreezeFrame(derivedDir(projectPath), p, info, at, input)),
   );
   ipcMain.handle('media:stabilize', async (e, p: string, info: MediaInfo, sourceIn: number, sourceOut: number, strength: number, projectPath: string | null) =>
     wrap(makeStabilized(derivedDir(projectPath), p, info, sourceIn, sourceOut, strength, await hasFilter('vidstabdetect'), (fraction) => e.sender.send('media:reverseProgress', { path: p, fraction }))),
@@ -348,6 +349,37 @@ function registerIpc() {
       return { ok: true as const, lut: importLut(file) };
     } catch (e) {
       return { ok: false as const, error: (e as Error).message };
+    }
+  });
+
+  ipcMain.handle('lut:listFolder', (_e, folder: string) => {
+    if (typeof folder !== 'string' || !path.isAbsolute(folder) || !existsSync(folder)) return [];
+    return listLutFolder(folder);
+  });
+
+  ipcMain.handle('lut:link', (_e, file: string) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !existsSync(file)) return { ok: false as const, error: 'Give the absolute path of an existing .cube file.' };
+    try {
+      return { ok: true as const, lut: linkLut(file) };
+    } catch (e) {
+      return { ok: false as const, error: (e as Error).message };
+    }
+  });
+
+  ipcMain.handle('media:cameraProfiles', (_e, paths: string[]) => {
+    const out: Record<string, ReturnType<typeof readCameraProfile>> = {};
+    for (const p of Array.isArray(paths) ? paths.slice(0, 5000) : []) if (typeof p === 'string' && path.isAbsolute(p)) out[p] = readCameraProfile(p);
+    return out;
+  });
+
+  ipcMain.handle('dialog:textFile', async (_e, title: string) => {
+    const r = await dialog.showOpenDialog(win!, { title: String(title || 'Choose a text file'), properties: ['openFile'], filters: [{ name: 'Text', extensions: ['txt', 'csv'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    try {
+      if (statSync(r.filePaths[0]).size > 1024 * 1024) return { error: 'That file is larger than 1 MB.' };
+      return { path: r.filePaths[0], text: readFileSync(r.filePaths[0], 'utf8') };
+    } catch (e) {
+      return { error: (e as Error).message };
     }
   });
 

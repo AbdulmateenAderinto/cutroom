@@ -19,6 +19,7 @@ import * as A from './state/actions';
 import { installClipboardHandlers, runShortcut } from './shortcuts';
 import { MediaManager } from './components/MediaManager';
 import { VersionsDialog } from './components/VersionsDialog';
+import { LogClipsDialog } from './components/LogClipsDialog';
 import { QueueDialog } from './components/QueueDialog';
 import { playhead } from './state/playhead';
 import { isDirty, store, useStore } from './state/store';
@@ -151,6 +152,7 @@ export function App() {
       {dialog === 'shortcuts' && <ShortcutsDialog />}
       {dialog === 'media' && <MediaManager />}
       {dialog === 'versions' && <VersionsDialog />}
+      {dialog === 'log' && <LogClipsDialog />}
       {dialog === 'queue' && <QueueDialog />}
       {dialog === 'ai' && <AiControlDialog />}
       {dialog === 'speech' && <SpeechSetupDialog />}

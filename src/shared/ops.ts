@@ -33,6 +33,7 @@ import { type ColorAdjust, NEUTRAL, isNeutral, legalColor } from './color';
 import { asClip, fromClip, updateOverlay } from './overlays';
 import { type AudioFx, NO_FX, legalFx } from './audioFx';
 import { type ClipEffects, legalEffects } from './effects';
+import { legalGains } from './cameraLog';
 import { type Rational, type Ticks, frameDuration, snapToFrame } from './time';
 
 function withItems(project: Project, items: TrackItem[]): Project {
@@ -622,7 +623,7 @@ export function unreverse(project: Project, clipId: string): Project | null {
   });
 }
 
-/** Change how a media file's picture is read (HDR tone mapping, LUT); empty = removed. */
+/** Change how a media file's picture is read (HDR tone mapping, log, gains, LUTs, key); empty = removed. */
 export function setMediaInput(project: Project, mediaId: string, patch: Partial<NonNullable<MediaRef['input']>>): Project {
   return {
     ...project,
@@ -630,7 +631,13 @@ export function setMediaInput(project: Project, mediaId: string, patch: Partial<
       if (m.id !== mediaId) return m;
       const input = { ...m.input, ...patch };
       if (!input.toneMap) delete input.toneMap;
+      if (input.log !== 's-log3') delete input.log;
+      if (!input.toFLog2 || !input.log) delete input.toFLog2;
+      const gains = legalGains(input.gains);
+      if (gains) input.gains = gains;
+      else delete input.gains;
       if (!input.lut) delete input.lut;
+      if (!input.look) delete input.look;
       if (!input.key) delete input.key;
       const { input: _old, ...rest } = m;
       return Object.keys(input).length ? { ...rest, input } : rest;

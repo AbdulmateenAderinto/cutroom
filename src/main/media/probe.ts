@@ -5,6 +5,7 @@
  */
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
+import { readCameraProfile } from './cameraXml';
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS, audioPreviewMode, imagePreviewMode, videoPreviewMode } from '../../shared/formats';
 import type { MediaInfo } from '../../shared/model';
 import { type Rational, parseRational, rateToFloat, secondsToTicks } from '../../shared/time';
@@ -130,6 +131,7 @@ export async function probeMedia(file: string, opts: ProbeOptions = { convertDir
   const colorTags = { matrix: tag(v.color_space), primaries: tag(v.color_primaries) };
   if (/10|12/.test(pixFmt)) warnings.push('10/12-bit video: export as ProRes or 10-bit HEVC to keep its full colour depth (H.264 and 8-bit HEVC are 8-bit).');
   if (v.field_order && !['progressive', 'unknown'].includes(v.field_order)) warnings.push('Interlaced video: not deinterlaced.');
+  const camera = readCameraProfile(file);
 
   const durSec = Number(v.duration) || Number(data.format?.duration) || 0;
   if (durSec <= 0) return { ok: false, error: 'Could not determine the duration of this file.' };
@@ -164,6 +166,7 @@ export async function probeMedia(file: string, opts: ProbeOptions = { convertDir
       colorMatrix,
       colorRange,
       colorTags,
+      ...(camera ? { camera } : {}),
       hasAudio: !!a,
       audioCodec,
       audioSampleRate: a ? Number(a.sample_rate) || null : null,

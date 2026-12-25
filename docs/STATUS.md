@@ -177,6 +177,8 @@ Legend: ✅ works and has automated tests · ☑️ works, checked by hand or in
 | Preview (SVG `feColorMatrix` in sRGB) matches the export | ✅ | 5 slider settings and a curves preset compared: within 3–5/255, same as with no adjustment |
 | HDR (PQ/HDR10 and HLG) video tone-mapped to SDR BT.709, on by default (Media → Picture to turn off) | ✅ | zscale + Mobius curve, HDR reference white (203 nits) = SDR white. Preview copy and export use the same chain (within 7/255). **Not tried with real iPhone HLG/Dolby Vision footage yet**; needs an FFmpeg with zscale (Homebrew's `ffmpeg-full`; the plain `ffmpeg` formula lacks it; checked before export) |
 | 3D LUTs (.cube) per media file, before the clip's own colour | ✅ | Copied into the app's LUT folder under a hash name; FFmpeg `lut3d` (tetrahedral, on 16-bit RGB) in both the preview copy and the export (within 8/255). A project file can't smuggle anything else into the filter graph (the name is checked) |
+| S-Log3 clips, all at once (Media panel → S-Log3 clips…): recognised from the camera XML; either S-Log3 → F-Log2 then a Fujifilm LUT, or a camera LUT then a look; per-clip gains, also from a text file | ✅ | Real-FFmpeg exports match the formulas; UI test compares preview and export (`tests/e2e/slog3.mjs`). F-Log2 LUTs are only for log clips: standard clips would get an approximate look, so they are left alone. **Not yet run in the Mac app itself** |
+| LUT folder: pick .cube files where they are (linked, not copied) | ✅ | A changed or missing original is reported before the export |
 | Selective colour (change only the reds…), colour wheels, scopes | ❌ | |
 | AI tool `set_color` | ✅ | |
 

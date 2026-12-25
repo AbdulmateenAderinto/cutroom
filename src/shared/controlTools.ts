@@ -346,9 +346,12 @@ export const CONTROL_TOOLS: ToolDef[] = [
   {
     name: 'set_media_picture',
     runs: 'renderer',
-    description: 'How a media file\'s picture is read, wherever it is used: tone_map (HDR → SDR BT.709; on by default for HDR files), a 3D LUT (.cube) given by absolute path (e.g. to turn log footage into normal colours; applied before each clip\'s own colour settings; remove_lut removes it), and a chroma key (key_color "#rrggbb" makes that colour transparent, e.g. a green screen; key_similarity 0.01..1, key_blend 0..1 soft edge; key_color null removes it — put the clip on an overlay track over a background). A new preview copy is made in the background.',
+    description: 'How a media file\'s picture is read, wherever it is used: tone_map (HDR → SDR BT.709; on by default for HDR files); log "s-log3" marks Sony S-Log3 / S-Gamut3.Cine footage (set automatically from the camera XML; null = standard Rec.709); to_flog2 converts S-Log3 to F-Log2 / F-Gamut before the LUT, for Fujifilm F-Log2 LUTs such as Phantom; gains [r,g,b] in linear light before any LUT (per-clip white balance and exposure; null removes); a 3D LUT (.cube) given by absolute path (lut_path; remove_lut removes it) and a second one after it (look_path, remove_look), e.g. a camera LUT then a look; link_luts uses those files in place instead of copying them (for the person\'s LUT folder). Order: gains → F-Log2 → LUT → look, all before each clip\'s own colour settings. Also a chroma key (key_color "#rrggbb" makes that colour transparent, e.g. a green screen; key_similarity 0.01..1, key_blend 0..1 soft edge; key_color null removes it — put the clip on an overlay track over a background). A new preview copy is made in the background.',
     inputSchema: obj({
       media_id: str('media id'), tone_map: bool('tone-map HDR to SDR'), lut_path: str('absolute path of a .cube 3D LUT'), remove_lut: bool('remove the LUT'),
+      log: { anyOf: [{ type: 'null' }, { type: 'string', enum: ['s-log3'] }] }, to_flog2: bool('S-Log3 only: convert to F-Log2 / F-Gamut before the LUT'),
+      gains: { anyOf: [{ type: 'null' }, { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }] },
+      look_path: str('absolute path of a second .cube, applied after the LUT'), remove_look: bool('remove the second LUT'), link_luts: bool('use the LUT files in place (linked) instead of copying them'),
       key_color: { anyOf: [{ type: 'null' }, str('#rrggbb')] }, key_similarity: num('0.01..1 (default 0.3)'), key_blend: num('0..1 (default 0.1)'),
     }, ['media_id']),
   },

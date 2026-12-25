@@ -140,7 +140,11 @@ export function projectSummary(p: Project) {
       has_transcript: !!m.transcript,
       offline: !!s.missing[m.id],
       ...(m.info.isHDR ? { hdr: true, tone_map: !!m.input?.toneMap } : {}),
+      ...(m.input?.log ? { log: m.input.log } : {}),
+      ...(m.input?.toFLog2 ? { to_flog2: true } : {}),
+      ...(m.input?.gains ? { gains: m.input.gains } : {}),
       ...(m.input?.lut ? { lut: m.input.lut.name } : {}),
+      ...(m.input?.look ? { look: m.input.look.name } : {}),
       warnings: m.warnings,
     })),
     titles: (p.titles ?? []).map((t) => ({
@@ -242,7 +246,10 @@ export async function runRendererTool(name: string, args: Args): Promise<ToolRes
         return ok(JSON.stringify(p));
       case '__add_media': {
         const existing = new Set(p.media.map((m) => m.path));
-        const add: MediaRef[] = (args.media as MediaRef[]).filter((m) => !existing.has(m.path)).map((m) => ({ ...m, id: newId('media') }));
+        const add: MediaRef[] = (args.media as MediaRef[]).filter((m) => !existing.has(m.path)).map((m) => {
+          const input = A.importedInput(m.info);
+          return { ...m, id: newId('media'), ...(input ? { input } : {}) };
+        });
         if (add.length) edit(`imported ${add.map((m) => m.name).join(', ')}`, (pr) => ops.addMedia(pr, add));
         add.forEach(A.loadThumbnail);
         const all = store.get().project.media.filter((m) => (args.media as MediaRef[]).some((x) => x.path === m.path));
@@ -411,15 +418,31 @@ export async function runRendererTool(name: string, args: Args): Promise<ToolRes
           if (!isHexColor(color)) throw new ToolError('key_color must be "#rrggbb".');
           patch.key = { color, similarity: Math.min(1, Math.max(0.01, Number(args.key_similarity ?? cur.similarity))), blend: Math.min(1, Math.max(0, Number(args.key_blend ?? cur.blend))) };
         }
-        if (args.remove_lut) patch.lut = undefined;
-        else if (args.lut_path) {
-          const r = await window.cutroom.importLut(String(args.lut_path));
-          if (!r.ok) throw new ToolError(r.error);
-          patch.lut = r.lut;
+        if (args.log !== undefined) {
+          if (args.log !== null && args.log !== 's-log3') throw new ToolError('log must be "s-log3" or null.');
+          patch.log = args.log ?? undefined;
+        }
+        if (args.to_flog2 !== undefined) {
+          if (args.to_flog2 && (args.log === null || (args.log === undefined && m.input?.log !== 's-log3'))) throw new ToolError(`${m.name} is not marked as S-Log3 (log: "s-log3"); F-Log2 conversion needs S-Log3 footage.`);
+          patch.toFLog2 = !!args.to_flog2;
+        }
+        if (args.gains !== undefined) {
+          if (args.gains !== null && !(Array.isArray(args.gains) && args.gains.length === 3 && args.gains.every((v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0))) throw new ToolError('gains must be [r, g, b] (positive numbers) or null.');
+          patch.gains = args.gains ?? undefined;
+        }
+        const getLut = (p: string) => (args.link_luts ? window.cutroom.linkLut(p) : window.cutroom.importLut(p));
+        for (const [slot, remove, file] of [['lut', args.remove_lut, args.lut_path], ['look', args.remove_look, args.look_path]] as const) {
+          if (remove) patch[slot] = undefined;
+          else if (file) {
+            const r = await getLut(absPath(file, `${slot}_path`));
+            if (!r.ok) throw new ToolError(r.error);
+            patch[slot] = r.lut;
+          }
         }
         A.setMediaInput(m.id, patch);
         const n = findMedia(store.get().project, m.id)!;
-        return ok({ media_id: n.id, hdr: n.info.isHDR, tone_map: !!n.input?.toneMap, lut: n.input?.lut?.name ?? null, key: n.input?.key ?? null, note: 'A new preview copy is being made; get_frame (timeline) shows the new look once it is ready. Exports use it right away.' });
+        return ok({ media_id: n.id, hdr: n.info.isHDR, tone_map: !!n.input?.toneMap, log: n.input?.log ?? null, camera: n.info.camera ?? null, to_flog2: !!n.input?.toFLog2, gains: n.input?.gains ?? null,
+          lut: n.input?.lut?.name ?? null, look: n.input?.look?.name ?? null, key: n.input?.key ?? null, note: 'A new preview copy is being made; get_frame (timeline) shows the new look once it is ready. Exports use it right away.' });
       }
       // ---- markers ----
       case 'add_marker': {
