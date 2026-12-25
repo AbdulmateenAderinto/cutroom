@@ -110,7 +110,8 @@ then:  concat → (pad or crop if the output aspect differs, chosen explicitly) 
 **Colour** (src/shared/color.ts): the sliders are one affine RGB transform (preview: SVG
 `feColorMatrix`; export: `colorchannelmixer`), then curves as one 256-entry table per channel
 (preview: `feComponentTransfer` tables; export: FFmpeg `curves` given all 256 points, x rounded up so
-FFmpeg's own spacing check passes). Both sides work on gamma-encoded 8-bit RGB.
+FFmpeg's own spacing check passes). Both sides work on gamma-encoded RGB: 8 bits in the preview
+and in 8-bit exports, 16 bits in 10-bit exports (same maths, finer steps; see below).
 
 **Media input transforms** (`MediaRef.input`): HDR tone mapping and a 3D LUT are applied when a
 file is read, by one FFmpeg chain (`inputTransformChain`) that ends in BT.709 RGB. The export puts
@@ -240,6 +241,15 @@ which differs by platform (`sourceColor` in `model.ts`; measured in the app):
 Every video source's frames are tagged with the assumed matrix/range at the start of its chain:
 FFmpeg 8+ otherwise converts untagged frames (assumed BT.601) to match the output's BT.709 tag.
 Solid colours (backgrounds, caption images) are converted RGB→YUV with BT.709 explicitly.
+
+**Bit depth** (`exportBitDepth`, `pixelFormats` in exportPlan.ts): ProRes, and HEVC with
+`bitDepth: 10` (Main 10), are 10-bit exports. The whole filter graph then uses 10-bit 4:2:2 YUV
+(`yuv422p10le`/`yuva422p10le`) between steps and 16-bit RGB (`rgb48le`, `rgba64le`, `gbrap16le`) for
+colour, LUTs, blur, masks and keys, so a 10-bit source is never rounded to 8 bits; the encoder
+converts to its own format at the end (4:2:0 `yuv420p10le`/`p010le` for HEVC). 8-bit exports keep
+the 8-bit formats. The input transform (tone mapping, LUT) always runs on 16-bit RGB, also for
+8-bit exports and the preview copies, so a steep LUT (S-Log3 → Rec.709) gets the source's full
+precision and is rounded once afterwards.
 
 macOS colour management that the export does not copy (it applies to the exported file too, e.g. in
 QuickTime): hardware-decoded video gets the BT.709 → display gamma change, and the window is

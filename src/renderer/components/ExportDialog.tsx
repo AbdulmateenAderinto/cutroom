@@ -14,6 +14,9 @@ import {
   X264_PRESETS,
   type X264Preset,
   aspectDiffers,
+  type BitDepth,
+  exportBitDepth,
+  hasHighBitDepthVideo,
   estimateFileSizeBytes,
   outputSizeOptions,
   suggestBitrateMbps,
@@ -75,6 +78,8 @@ export function ExportDialog() {
   const [encoder, setEncoder] = useState<VideoEncoder>(remembered.encoder ?? 'x264');
   const [codec, setCodec] = useState<VideoCodec>(remembered.codec ?? 'h264');
   const [proresProfile, setProresProfile] = useState<'standard' | 'hq'>(remembered.proresProfile ?? 'standard');
+  // HEVC: 10-bit by default when the timeline has 10-bit footage (it would otherwise be rounded to 8 bits).
+  const [bitDepth, setBitDepth] = useState<BitDepth>(remembered.bitDepth ?? (hasHighBitDepthVideo(project) ? 10 : 8));
   const [hw, setHw] = useState<{ videotoolbox: boolean; reason?: string } | null>(null);
   const range = useMemo(() => markedRange(), []);
   const [useRange, setUseRange] = useState(!!range);
@@ -124,6 +129,7 @@ export function ExportDialog() {
     encoder,
     codec,
     proresProfile,
+    bitDepth,
     range: activeRange,
     chapters: chapters && markerCount > 0,
     loudness,
@@ -153,6 +159,7 @@ export function ExportDialog() {
     setEncoder(r.encoder);
     changeCodec(r.codec, r.container);
     setProresProfile(r.proresProfile);
+    if (r.codec === 'hevc') setBitDepth(r.bitDepth);
   };
   // Any manual change means the settings no longer match the chosen preset.
   const edited = <T,>(set: (v: T) => void) => (v: T) => {
@@ -160,7 +167,7 @@ export function ExportDialog() {
     setPresetId('');
   };
   const savePreset = () => {
-    const pr = presetFromSettings(naming ?? '', { width: size.width, height: size.height, frameRate: rate, rateControl, mbps: Number(mbps), crf, x264Preset: preset, audioKbps, encoder, codec, proresProfile, container: containerOf(outputPath || '.mp4') }, cw, ch, project.frameRate);
+    const pr = presetFromSettings(naming ?? '', { width: size.width, height: size.height, frameRate: rate, rateControl, mbps: Number(mbps), crf, x264Preset: preset, audioKbps, encoder, codec, proresProfile, bitDepth, container: containerOf(outputPath || '.mp4') }, cw, ch, project.frameRate);
     const next = [...saved, pr];
     setSaved(next);
     storeSavedPresets(next);
@@ -339,9 +346,15 @@ export function ExportDialog() {
                     <option value="hq">ProRes 422 HQ (higher quality, larger)</option>
                   </select>
                 )}
+                {codec === 'hevc' && (
+                  <label className="row gap small">
+                    <input type="checkbox" checked={bitDepth === 10} onChange={(e) => edited(setBitDepth)(e.target.checked ? 10 : 8)} aria-label="10-bit HEVC" />
+                    10-bit (Main 10): keeps the smooth gradients of 10-bit camera footage and LUT looks
+                  </label>
+                )}
                 <span className="muted small">
-                  {codec === 'h264' && <>H.264 High, 8-bit 4:2:0 · AAC · {ext === 'mov' ? 'QuickTime .mov' : 'MP4'} — plays on every phone, browser and TV.</>}
-                  {codec === 'hevc' && <>HEVC Main, 8-bit 4:2:0, tagged “hvc1” · AAC · {ext === 'mov' ? 'QuickTime .mov' : 'MP4'} — plays on iPhone/iPad (iOS 11+), Macs (macOS 10.13+) and Apple TV; some older Windows/Android devices can’t play it.</>}
+                  {codec === 'h264' && <>H.264 High, 8-bit 4:2:0 · AAC · {ext === 'mov' ? 'QuickTime .mov' : 'MP4'} — plays on every phone, browser and TV.{hasHighBitDepthVideo(project) ? ' Your 10-bit footage is rounded to 8 bits: choose HEVC 10-bit or ProRes to keep it.' : ''}</>}
+                  {codec === 'hevc' && <>HEVC {exportBitDepth(settings) === 10 ? 'Main 10, 10-bit' : 'Main, 8-bit'} 4:2:0, tagged “hvc1” · AAC · {ext === 'mov' ? 'QuickTime .mov' : 'MP4'} — plays on iPhone/iPad (iOS 11+), Macs (macOS 10.13+) and Apple TV; some older Windows/Android devices can’t play it.</>}
                   {prores && <>ProRes {proresProfile === 'hq' ? '422 HQ' : '422'}, 10-bit 4:2:2 · uncompressed PCM sound · QuickTime .mov — for Final Cut Pro and other editors, not for sharing.</>}
                   {!prores && ' The file type follows the name you choose (.mp4 or .mov).'}
                 </span>

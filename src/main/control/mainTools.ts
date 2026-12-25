@@ -75,6 +75,7 @@ async function aiExportSettings(args: Record<string, any>, deps: MainToolDeps): 
     encoder: args.encoder === 'videotoolbox' ? 'videotoolbox' : 'x264',
     codec: args.codec === 'hevc' || args.codec === 'prores' ? args.codec : 'h264',
     proresProfile: args.prores_hq ? 'hq' : 'standard',
+    ...(args.codec === 'hevc' && args.ten_bit ? { bitDepth: 10 as const } : {}),
     range: args.start !== undefined || args.end !== undefined
       ? { start: secondsToTicks(args.start ?? 0), end: Math.min(secondsToTicks(args.end ?? Infinity), layoutSequence(project).duration) }
       : null,

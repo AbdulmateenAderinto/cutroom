@@ -198,8 +198,42 @@ export function applyColor(c: ColorAdjust, rgb: number[]): number[] {
 }
 
 /** SVG feColorMatrix "values" (4×5, offsets in 0..1). */
-export function svgMatrix(c: ColorAdjust): string {
-  const { m, o } = colorTransform(c);
+/**
+ * Undo how the macOS preview (Chromium 152 + VideoToolbox, measured on an M2 Pro, Dec 2026) shows
+ * full-range HEVC such as Sony S-Log3 clips: it scales luma and chroma as if they were limited
+ * range (×1023/876, ×1023/896) but without subtracting the limited-range black, so the picture
+ * is ~16% brighter and ~14% more saturated than the file (the export reads it right). In Y'CbCr
+ * that is a pure scale, so the correction is the linear RGB matrix T⁻¹·diag(876/1023, 896/1023,
+ * 896/1023)·T (T = BT.709 RGB → Y'CbCr, no offset). Only the 0.02% of pixels clipped at white
+ * can't be recovered.
+ */
+export function fullRangePreviewFix(): number[][] {
+  const [kr, kb] = [LUMA[0], LUMA[2]];
+  const kg = LUMA[1];
+  // T: rows Y, Cb, Cr (Cb = (B − Y)/(2(1 − kb)), Cr = (R − Y)/(2(1 − kr))).
+  const T = [
+    [kr, kg, kb],
+    [-kr / (2 * (1 - kb)), -kg / (2 * (1 - kb)), 0.5],
+    [0.5, -kg / (2 * (1 - kr)), -kb / (2 * (1 - kr))],
+  ];
+  const Ti = [
+    [1, 0, 2 * (1 - kr)],
+    [1, (-2 * (1 - kb) * kb) / kg, (-2 * (1 - kr) * kr) / kg],
+    [1, 2 * (1 - kb), 0],
+  ];
+  const d = [876 / 1023, 896 / 1023, 896 / 1023];
+  const DT = T.map((row, i) => row.map((v) => v * d[i]));
+  return Ti.map((row) => [0, 1, 2].map((j) => row[0] * DT[0][j] + row[1] * DT[1][j] + row[2] * DT[2][j]));
+}
+
+/**
+ * The preview's feColorMatrix values: the colour transform, after `pre` (a 3×3 matrix applied to
+ * the decoded picture first, e.g. fullRangePreviewFix), so out = M·(pre·in) + o.
+ */
+export function svgMatrix(c: ColorAdjust, pre?: number[][]): string {
+  const t = colorTransform(c);
+  const o = t.o;
+  const m = pre ? t.m.map((row) => [0, 1, 2].map((j) => row[0] * pre[0][j] + row[1] * pre[1][j] + row[2] * pre[2][j])) : t.m;
   const r = (v: number) => String(Math.round(v * 1e5) / 1e5);
   return [...m.map((row, i) => [...row.map(r), '0', r(o[i])].join(' ')), '0 0 0 1 0'].join(' ');
 }

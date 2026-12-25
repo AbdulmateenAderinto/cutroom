@@ -75,6 +75,11 @@ export interface ExportSettings {
    */
   codec?: VideoCodec;
   proresProfile?: 'standard' | 'hq';
+  /**
+   * HEVC only: 10 = 10-bit Main 10 (keeps the gradations of 10-bit camera footage and LUTs);
+   * absent or 8 = 8-bit. ProRes is always 10-bit, H.264 always 8-bit (see exportBitDepth).
+   */
+  bitDepth?: BitDepth;
   /** Export only this part of the timeline (timeline ticks, end exclusive). */
   range?: { start: Ticks; end: Ticks } | null;
   /** Write the timeline markers as chapters (MP4/MOV chapter marks). */
@@ -115,6 +120,41 @@ export const VIDEO_CODECS: { id: VideoCodec; label: string }[] = [
 ];
 
 export const containerOf = (outputPath: string): 'mp4' | 'mov' => (/\.mov$/i.test(outputPath) ? 'mov' : 'mp4');
+
+export type BitDepth = 8 | 10;
+
+/** A video file with more than 8 bits per sample (e.g. Sony XAVC HS 10-bit 4:2:2). */
+export function isHighBitDepth(info: MediaInfo): boolean {
+  return info.kind !== 'image' && /(p1[0246]|p010|p210|p410|p216|p416)/.test(info.pixFmt ?? '');
+}
+
+/** The project has 10-bit (or deeper) video among its media. */
+export function hasHighBitDepthVideo(project: Project): boolean {
+  return project.media.some((m) => isHighBitDepth(m.info));
+}
+
+/**
+ * The output's bit depth: ProRes is always 10-bit, HEVC is 10-bit (Main 10) when asked for,
+ * H.264 is always 8-bit (10-bit H.264 doesn't play on Apple devices or in most browsers).
+ */
+export function exportBitDepth(s: Pick<ExportSettings, 'codec' | 'bitDepth'>): BitDepth {
+  const codec = s.codec ?? 'h264';
+  return codec === 'prores' || (codec === 'hevc' && s.bitDepth === 10) ? 10 : 8;
+}
+
+/**
+ * Pixel formats the export works in. 8-bit: 4:2:0 and 8-bit RGB, as before. 10-bit: the picture
+ * stays 10-bit 4:2:2 between steps (the Sony XAVC sources are 4:2:2) and RGB steps (LUTs, colour,
+ * blur, masks, keys) run on 16 bits per channel, so nothing is rounded to 8 bits on the way:
+ * banding in gradients (skies, walls, S-Log footage under a LUT) is what that rounding causes.
+ * Every filter in the chain keeps these formats (checked with FFmpeg 6.1: a 256-level 10-bit ramp
+ * comes out with all 256 levels).
+ */
+export function pixelFormats(depth: BitDepth) {
+  return depth === 10
+    ? { yuv: 'yuv422p10le', yuva: 'yuva422p10le', rgb: 'rgb48le', rgba: 'rgba64le', gbrap: 'gbrap16le' }
+    : { yuv: 'yuv420p', yuva: 'yuva420p', rgb: 'rgb24', rgba: 'rgba', gbrap: 'gbrap' };
+}
 
 /** ProRes data rates (Mb/s) at 1920×1080 29.97 fps, from Apple's ProRes white paper; scaled by pixels × fps. */
 export function proresMbps(w: number, h: number, fps: Rational, profile: 'standard' | 'hq' = 'standard'): number {
@@ -375,13 +415,17 @@ export function inputRecipe(m: MediaRef): string {
 }
 
 /**
- * The input transform as FFmpeg filters, ending in BT.709 gamma RGB (rgb24, full range) — the
+ * The input transform as FFmpeg filters, ending in BT.709 gamma RGB (rgb48le, 16 bits per
+ * channel, full range; rgba64le when keyed) — the
  * same chain makes the preview copy (main/media/proxy.ts), so preview and export agree:
  *  - tone mapping (HDR10/PQ or HLG): to linear light with HDR reference white (203 nits, ITU-R
  *    BT.2408) as SDR white, BT.2020 → BT.709 primaries, the Mobius curve (keeps colours up to
  *    reference white nearly unchanged, rolls off highlights), back to the BT.709 transfer;
  *  - LUT: FFmpeg lut3d (tetrahedral) on that RGB. FFmpeg reads the LUT by its bare file name,
  *    so it must run in the LUT folder (cwd): the name is a hex hash, so nothing needs escaping.
+ *    It works on 16-bit RGB so 10-bit sources reach it unrounded (an 8-bit input to a strong
+ *    LUT, such as S-Log3 to Rec.709, turns each 8-bit step into a visible band). An 8-bit
+ *    export rounds once, after it.
  */
 export function inputTransformChain(m: MediaRef, platform: PreviewPlatform): string {
   if (!hasInputTransform(m)) return '';
@@ -391,20 +435,20 @@ export function inputTransformChain(m: MediaRef, platform: PreviewPlatform): str
     const tin = info.colorTransfer === 'arib-std-b67' ? 'arib-std-b67' : 'smpte2084';
     const rin = info.colorRange === 'pc' ? 'full' : 'limited';
     chain = `zscale=tin=${tin}:min=bt2020nc:pin=bt2020:rin=${rin}:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,` +
-      'tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=full,format=rgb24,';
+      'tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=full,format=rgb48le,';
   } else {
     const c = sourceColorSteps(info, platform);
-    chain = `${c.tagSource}${c.toBt709}scale=in_color_matrix=${c.matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${c.range},format=rgb24,`;
+    chain = `${c.tagSource}${c.toBt709}scale=in_color_matrix=${c.matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${c.range},format=rgb48le,`;
   }
   if (m.input?.lut) {
     if (!/^[0-9a-f]{40}\.cube$/.test(m.input.lut.file)) throw new Error(`Unexpected LUT file name for ${m.name}.`);
-    chain += `lut3d=file=${m.input.lut.file}:interp=tetrahedral,format=rgb24,`;
+    chain += `lut3d=file=${m.input.lut.file}:interp=tetrahedral,format=rgb48le,`;
   }
   if (isKeyed(m)) {
     // Ends in RGBA: keyed pixels are transparent.
     const k = m.input!.key!;
     const n = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v) || 0)).toFixed(3);
-    chain += `format=rgba,colorkey=color=0x${k.color.slice(1)}:similarity=${n(k.similarity, 0.01, 1)}:blend=${n(k.blend, 0, 1)},`;
+    chain += `format=rgba64le,colorkey=color=0x${k.color.slice(1)}:similarity=${n(k.similarity, 0.01, 1)}:blend=${n(k.blend, 0, 1)},`;
   }
   return chain;
 }
@@ -448,16 +492,18 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
   const { k, bw, bh } = canvasInOutput(project, s);
   const rateStr = `${rate.num}/${rate.den}`;
   const bg = hexColor(project.background);
+  // Working pixel formats: 8-bit, or 10-bit/16-bit for a 10-bit export (see pixelFormats).
+  const px = pixelFormats(exportBitDepth(s));
 
   // Solid background. Converted from RGB with the BT.709 matrix the output is tagged with; FFmpeg's
   // default (BT.601) would shift colours, e.g. pure red would play back slightly orange.
   const background = (w: number, h: number, frames: number) =>
-    `color=c=${bg}:s=${w}x${h}:r=${rateStr},trim=end_frame=${frames},format=rgb24,` +
-    `scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1`;
+    `color=c=${bg}:s=${w}x${h}:r=${rateStr},trim=end_frame=${frames},format=${px.rgb},` +
+    `scale=out_color_matrix=bt709:out_range=tv,format=${px.yuv},setsar=1`;
 
   // Fully transparent canvas, for overlay-track clips.
   const clear = (w: number, h: number, frames: number) =>
-    `color=c=black@0:s=${w}x${h}:r=${rateStr},trim=end_frame=${frames},format=yuva420p,setsar=1`;
+    `color=c=black@0:s=${w}x${h}:r=${rateStr},trim=end_frame=${frames},format=${px.yuva},setsar=1`;
 
   const inputs: string[] = [];
   const filters: string[] = [];
@@ -479,7 +525,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
   /** Background colour and silence for output frames [f0, f1). Returns [video, audio] pads. */
   const renderGap = (f0: number, f1: number): [string, string] => {
     const n = segN++;
-    filters.push(`${background(bw, bh, f1 - f0)},format=yuv420p[v${n}]`);
+    filters.push(`${background(bw, bh, f1 - f0)},format=${px.yuv}[v${n}]`);
     filters.push(`anullsrc=r=${sr}:cl=stereo,atrim=end_sample=${samplesOf(f0, f1)}[a${n}]`);
     return [`[v${n}]`, `[a${n}]`];
   };
@@ -498,7 +544,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
     const samples = samplesOf(f0, f1);
     const v = `v${n}`;
     const a = `a${n}`;
-    const outFmt = layer ? 'yuva420p' : 'yuv420p';
+    const outFmt = layer ? px.yuva : px.yuv;
     filters.push(`${layer ? clear(bw, bh, frames) : background(bw, bh, frames)}[bg${n}]`);
     const silence = `anullsrc=r=${sr}:cl=stereo,atrim=end_sample=${samples}[${a}]`;
     const item = l.item as ClipItem;
@@ -523,14 +569,14 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
     const blurSigma = item.effects?.blur ? item.effects.blur * (info.rotation % 180 !== 0 ? info.height : info.width) : 0;
     const mask = item.effects?.mask;
     const effects =
-      (blurSigma > 0 ? `format=gbrap,gblur=sigma=${(Math.round(blurSigma * 1000) / 1000).toString()}:steps=6,format=rgba,` : '') +
-      (mask ? `format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='${ffmpegMaskAlpha(mask)}',format=rgba,` : '');
+      (blurSigma > 0 ? `format=${px.gbrap},gblur=sigma=${(Math.round(blurSigma * 1000) / 1000).toString()}:steps=6,format=${px.rgba},` : '') +
+      (mask ? `format=${px.gbrap},geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='${ffmpegMaskAlpha(mask)}',format=${px.rgba},` : '');
     const rgbPath = isImage || !!adjust || !!xform || !!effects;
     const colour = rgbPath
       ? ':out_color_matrix=bt709:out_range=tv'
       : `${matrix === 'bt601' ? ':in_color_matrix=bt601:out_color_matrix=bt709' : ''}${range === 'pc' ? ':in_range=pc:out_range=tv' : ''}`;
     // Transparent PNG/WebP keep their alpha so the background colour shows through.
-    const fgFormat = layer || (isImage && info.hasAlpha) || mask || isKeyed(media) ? 'yuva420p' : 'yuv420p';
+    const fgFormat = layer || (isImage && info.hasAlpha) || mask || isKeyed(media) ? px.yuva : px.yuv;
     const speed = clipSpeed(item);
     // Speed: timestamps are divided by the speed (frames shown sooner/later); sound is time-stretched
     // with its pitch kept (tempoFilter), like the preview (HTMLMediaElement.preservesPitch).
@@ -561,7 +607,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
       xform +
       tagSource +
       toBt709 +
-      (isImage || xform ? 'format=rgba,' : adjust || effects ? `scale=in_color_matrix=${matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${range === 'pc' ? 'pc' : 'tv'},format=rgba,` : '') +
+      (isImage || xform ? `format=${px.rgba},` : adjust || effects ? `scale=in_color_matrix=${matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${range === 'pc' ? 'pc' : 'tv'},format=${px.rgba},` : '') +
       (adjust ? `colorchannelmixer=${ffmpegMixer(adjust)},` : '') +
       (adjust && ffmpegCurves(adjust) ? `${ffmpegCurves(adjust)},` : '') +
       effects;
@@ -620,13 +666,13 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
       const sendcmd = (cmds: string[]) => (cmds.length ? `sendcmd=c='${cmds.join(';')}',` : '');
       const fade = animatesOpacity(item.animation);
       const rot = rotating
-        ? `scale=w=${bw0}:h=${bh0}:flags=bicubic${rgbPath ? '' : colour},setsar=1,format=yuva420p,` +
+        ? `scale=w=${bw0}:h=${bh0}:flags=bicubic${rgbPath ? '' : colour},setsar=1,format=${px.yuva},` +
           `${sendcmd(rotCmds)}rotate@r${n}=a=${first.a}:ow=${D}:oh=${D}:c=black@0:bilinear=1,`
         : '';
       filters.push(
         // Pixel format is converted BEFORE the resizing scale: a format filter after it would
         // stop size changes from reaching the overlay (verified with FFmpeg 6.1).
-        `[${i}:v:0]${pts},${decode}${rgbPath ? `scale=${colour.slice(1)},` : ''}format=${rotating ? 'yuva420p' : fgFormat},${rot}` +
+        `[${i}:v:0]${pts},${decode}${rgbPath ? `scale=${colour.slice(1)},` : ''}format=${rotating ? px.yuva : fgFormat},${rot}` +
           `${sendcmd(sizeCmds)}scale@s${n}=w=${first.w}:h=${first.h}:flags=bicubic${rgbPath || rotating ? '' : colour},setsar=1[fg${n}]`,
       );
       if (fade) filters.push(`[bg${n}]split[bga${n}][bgb${n}]`);
@@ -729,7 +775,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
       const [va, aa] = renderClip(seg.a, f0, f1, false, zoom('a'));
       const [vb, ab] = renderClip(seg.b, f0, f1, false, zoom('b'));
       const k = segN++;
-      filters.push(`${va}${vb}xfade=transition=${xfadeName(seg.tr.kind)}:duration=${dur}:offset=0,trim=end_frame=${frames},format=yuv420p[xv${k}]`);
+      filters.push(`${va}${vb}xfade=transition=${xfadeName(seg.tr.kind)}:duration=${dur}:offset=0,trim=end_frame=${frames},format=${px.yuv}[xv${k}]`);
       filters.push(`${aa}afade=t=out:st=0:d=${dur}:curve=tri[xao${k}]`);
       filters.push(`${ab}afade=t=in:st=0:d=${dur}:curve=tri[xai${k}]`);
       filters.push(`[xao${k}][xai${k}]amix=inputs=2:normalize=0:duration=first,atrim=end_sample=${samples}[xa${k}]`);
@@ -751,7 +797,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
         vf.push(`fade=t=out:start_frame=${start}:nb_frames=${seg.dipOut.frames}:color=${hexColor(seg.dipOut.colour)}`);
         af.push(`afade=t=out:st=${secs(start)}:d=${secs(seg.dipOut.frames)}:curve=tri`);
       }
-      filters.push(`${v}${vf.join(',')},format=yuv420p[dv${k}]`);
+      filters.push(`${v}${vf.join(',')},format=${px.yuv}[dv${k}]`);
       filters.push(`${a}${af.join(',')}[da${k}]`);
       [v, a] = [`[dv${k}]`, `[da${k}]`];
     }
@@ -774,7 +820,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
     // Start frame as an exact fraction, rounded: setpts truncates, so 5.333333/TB would land on
     // frame 159 instead of 160 (the overlay one frame early).
     filters.push(`${ov}setpts=PTS-STARTPTS+round(${f0}*${rate.den}/(${rate.num}*TB))[ovs${oi}]`);
-    filters.push(`${vMain}[ovs${oi}]overlay=x=0:y=0:eof_action=pass:format=auto,format=yuv420p[vov${oi}]`);
+    filters.push(`${vMain}[ovs${oi}]overlay=x=0:y=0:eof_action=pass:format=auto,format=${px.yuv}[vov${oi}]`);
     vMain = `[vov${oi}]`;
     if (o.muted || o.volume === 0 || !findMedia(project, o.mediaId)?.info.hasAudio) return;
     filters.push(`${oa}adelay=delays=${ticksToSamples(frameToTicks(f0, rate), sr)}S:all=1[ova${oi}]`);
@@ -786,23 +832,23 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
     // Caption images (drawn by the app, so they match the preview) as one timed PNG stream.
     // RGB → YUV with BT.709, like the backgrounds, so coloured text keeps its colour.
     inputs.push('-f', 'concat', '-safe', '0', '-i', extras.captionTrack);
-    filters.push(`[${inputIndex}:v:0]format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[cap]`);
-    filters.push(`${vBase}[cap]overlay=x=0:y=0:format=auto:eof_action=pass,format=yuv420p[vcat]`);
+    filters.push(`[${inputIndex}:v:0]format=${px.rgba},scale=out_color_matrix=bt709:out_range=tv,format=${px.yuva}[cap]`);
+    filters.push(`${vBase}[cap]overlay=x=0:y=0:format=auto:eof_action=pass,format=${px.yuv}[vcat]`);
     inputIndex++;
   } else {
     filters.push(`${vBase}null[vcat]`);
   }
   if (bw === s.width && bh === s.height) {
-    filters.push('[vcat]setsar=1,format=yuv420p[vfull]');
+    filters.push(`[vcat]setsar=1,format=${px.yuv}[vfull]`);
   } else if (s.canvasMapping === 'fill') {
     const crop = `crop=${s.width}:${s.height}:${Math.floor((bw - s.width) / 2)}:${Math.floor((bh - s.height) / 2)}`;
-    filters.push(`[vcat]${crop},setsar=1,format=yuv420p[vfull]`);
+    filters.push(`[vcat]${crop},setsar=1,format=${px.yuv}[vfull]`);
   } else {
     // Letterbox: place the canvas on a background of the output size (same colour handling as above).
     filters.push(`${background(s.width, s.height, totalFrames)}[obg]`);
     const x = Math.floor((s.width - bw) / 2);
     const y = Math.floor((s.height - bh) / 2);
-    filters.push(`[obg][vcat]overlay=x=${x}:y=${y}:format=auto,setsar=1,format=yuv420p[vfull]`);
+    filters.push(`[obg][vcat]overlay=x=${x}:y=${y}:format=auto,setsar=1,format=${px.yuv}[vfull]`);
   }
 
   const outA = Math.min(rangeA, Math.max(0, totalFrames - 1));
@@ -908,11 +954,14 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
     // ProRes 422 (or HQ), 10-bit 4:2:2; 'apl0' is written into the ProRes frame headers.
     video = ['-c:v', 'prores_ks', '-profile:v', s.proresProfile === 'hq' ? '3' : '2', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le'];
   } else if (codec === 'hevc') {
+    // 10-bit: Main 10, 4:2:0 (what Apple devices, browsers and YouTube play; 4:2:2 HEVC mostly
+    // plays only on Apple Silicon Macs).
+    const ten = exportBitDepth(s) === 10;
     // hvc1 (not FFmpeg's default hev1) is what QuickTime, Photos and iOS require to play HEVC.
     video = s.encoder === 'videotoolbox'
-      ? ['-c:v', 'hevc_videotoolbox', '-profile:v', 'main', '-pix_fmt', 'yuv420p', '-b:v', `${kbps}k`, '-tag:v', 'hvc1']
+      ? ['-c:v', 'hevc_videotoolbox', '-profile:v', ten ? 'main10' : 'main', '-pix_fmt', ten ? 'p010le' : 'yuv420p', '-b:v', `${kbps}k`, '-tag:v', 'hvc1']
       : [
-          '-c:v', 'libx265', '-preset', s.x264Preset, '-profile:v', 'main', '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1',
+          '-c:v', 'libx265', '-preset', s.x264Preset, '-profile:v', ten ? 'main10' : 'main', '-pix_fmt', ten ? 'yuv420p10le' : 'yuv420p', '-tag:v', 'hvc1',
           ...(s.rateControl === 'crf'
             ? ['-crf', crf, '-x265-params', 'log-level=error']
             : ['-b:v', `${kbps}k`, '-x265-params', `log-level=error:vbv-maxrate=${kbps * 2}:vbv-bufsize=${kbps * 2}`]),
