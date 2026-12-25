@@ -447,8 +447,12 @@ export function inputRecipe(m: MediaRef): string {
  *    It works on 16-bit RGB so 10-bit sources reach it unrounded (an 8-bit input to a strong
  *    LUT, such as S-Log3 to Rec.709, turns each 8-bit step into a visible band). An 8-bit
  *    export rounds once, after it.
+ *
+ * `size` (preview copies only): the picture is shrunk to it on the way to RGB, before the LUTs, so
+ * they work on a quarter of the pixels of a 4K clip. Flat colours come out the same; the export
+ * always works at full size.
  */
-export function inputTransformChain(m: MediaRef, platform: PreviewPlatform): string {
+export function inputTransformChain(m: MediaRef, platform: PreviewPlatform, size?: { w: number; h: number }): string {
   if (!hasInputTransform(m)) return '';
   const info = m.info;
   let chain: string;
@@ -459,7 +463,7 @@ export function inputTransformChain(m: MediaRef, platform: PreviewPlatform): str
       'tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=full,format=rgb48le,';
   } else {
     const c = sourceColorSteps(info, platform);
-    chain = `${c.tagSource}${c.toBt709}scale=in_color_matrix=${c.matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${c.range},format=rgb48le,`;
+    chain = `${c.tagSource}${c.toBt709}scale=${size ? `w=${size.w}:h=${size.h}:flags=bicubic:` : ''}in_color_matrix=${c.matrix === 'bt601' ? 'bt601' : 'bt709'}:in_range=${c.range},format=rgb48le,`;
   }
   const pre = inputPreStep(m);
   if (pre) chain += `lut3d=file=${preStepFile(pre)}:interp=tetrahedral,format=rgb48le,`;

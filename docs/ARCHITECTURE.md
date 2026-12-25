@@ -128,6 +128,8 @@ hashed again at each use. Order: gains → F-Log2 → LUT → look.
 edge of F-Gamut eased inside it. It is written to the LUT folder as `cr-….cube` (65 points, all its
 settings and a version in the name) and runs through the same `lut3d`. Bump `PRE_VERSION` when the
 maths changes. Freeze frames bake the transform in; reversed and stabilized copies inherit it.
+Preview copies are made two at a time (`MAX_COPIES` in proxy.ts; about 1 GB each for 4K), the picture
+is shrunk before the LUTs (the export keeps full size), and a changed look stops the copy it replaces.
 
 **Transitions**: crossfade, wipes, slides and zoom are one `xfade` segment over the window
 (`transition=fade|wipeleft|…|slidedown`); zoom also scales each clip per frame through the animated
