@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { proxyArgs, proxySize } from '../../src/main/media/proxy';
-import type { MediaInfo } from '../../src/shared/model';
+import { inputTransformChain } from '../../src/shared/exportPlan';
+import type { MediaInfo, MediaInput, MediaRef } from '../../src/shared/model';
 
 const info = (w: number, h: number, extra: Partial<MediaInfo> = {}): MediaInfo => ({
   container: 'mov,mp4', fileSize: 1, duration: 1, videoCodec: 'h264', width: w, height: h, displayWidth: w, displayHeight: h, rotation: 0,
@@ -30,5 +31,16 @@ describe('preview copies', () => {
     expect(t.slice(t.indexOf('-hwaccel'), t.indexOf('-i') + 2)).toEqual(['-hwaccel', 'videotoolbox', '-i', '/in/a.mov']);
     expect(proxyArgs('/in/a.mov', info(3840, 2160), 'remux', '/out/x.mp4', undefined, false, hw)).not.toContain('-hwaccel');
     expect(proxyArgs('/in/a.mov', info(3840, 2160), 'transcode', '/out/x.mp4')).not.toContain('-hwaccel');
+  });
+
+  it('shrinks the picture before the LUTs, but keys at full size; the export chain is untouched', () => {
+    const lut = { file: 'a'.repeat(40) + '.cube', name: 'x.cube', source: '/x.cube' };
+    const vf = (input: MediaInput) => { const a = proxyArgs('/in/a.mov', info(3840, 2160, { kind: 'video' }), 'transcode', '/out/x.mp4', input); return a[a.indexOf('-vf') + 1]; };
+    const chain = vf({ lut });
+    expect(chain.indexOf('scale=w=1920:h=1080')).toBeGreaterThanOrEqual(0);
+    expect(chain.indexOf('scale=w=1920:h=1080')).toBeLessThan(chain.indexOf('lut3d'));
+    const keyed = vf({ lut, key: { color: '#00ff00', similarity: 0.3, blend: 0.1 } });
+    expect(keyed.indexOf('scale=w=1920:h=1080')).toBeGreaterThan(keyed.indexOf('colorkey'));
+    expect(inputTransformChain({ info: info(3840, 2160, { kind: 'video' }), input: { lut } } as MediaRef, 'mac')).not.toContain('scale=w=');
   });
 });

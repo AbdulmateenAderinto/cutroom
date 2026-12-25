@@ -38,7 +38,7 @@ function MediaItem({ m }: { m: MediaRef }) {
         )}
         <span className="thumb-duration">{i.kind === 'image' ? 'Photo' : formatDuration(i.duration)}</span>
         {previewing && <span className="thumb-badge">Previewing</span>}
-        {proxy?.status === 'making' && <span className="thumb-badge proxy" title="Making a preview copy (this format can't be played directly; export uses the original)">Preparing {Math.round((proxy.fraction ?? 0) * 100)}%</span>}
+        {proxy?.status === 'making' && <span className="thumb-badge proxy" title="Making a preview copy (this format can't be played directly; export uses the original)">{proxy.fraction ? `Preparing ${Math.round(proxy.fraction * 100)}%` : 'Waiting…'}</span>}
         {proxy?.status === 'failed' && <span className="thumb-badge proxy failed" title={proxy.error}>No preview</span>}
       </div>
       <div className="media-meta">
