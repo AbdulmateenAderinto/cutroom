@@ -23,6 +23,15 @@ describe('how the preview shows each format', () => {
     expect(v('mp4', MP4, 'h264', 'ac3')).toBe('remux');
     expect(v('mov', MP4, 'h264', 'pcm_s16le')).toBe('remux');
   });
+  it('plays Sony XAVC (HEVC + PCM in MP4) directly on macOS, without a full-size copy', () => {
+    for (const pcm of ['pcm_s16be', 'pcm_s24be', 'pcm_s16le', 'pcm_s24le']) {
+      expect(v('mp4', MP4, 'hevc', pcm, 'darwin')).toBe('native');
+      expect(v('mov', MP4, 'h264', pcm, 'darwin')).toBe('native');
+    }
+    expect(v('mp4', MP4, 'h264', 'pcm_s16be', 'linux')).toBe('remux'); // not checked elsewhere
+    expect(v('mkv', MKV, 'h264', 'pcm_s16le', 'darwin')).toBe('remux'); // Matroska: still copied
+    expect(v('mov', MP4, 'prores', 'pcm_s16be', 'darwin')).toBe('transcode');
+  });
   it('makes an H.264 copy of editing and legacy codecs, and of GIFs', () => {
     for (const c of ['prores', 'dnxhd', 'mpeg2video', 'mpeg4', 'wmv3', 'dvvideo']) expect(v('mov', MP4, c, 'pcm_s16le')).toBe('transcode');
     expect(v('gif', 'gif', 'gif', null)).toBe('transcode');

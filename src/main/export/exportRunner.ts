@@ -19,7 +19,7 @@ import {
 } from '../../shared/exportPlan';
 import { type Rational, parseRational, rateToFloat, ticksToSamples } from '../../shared/time';
 import { ffmpegPath, ffprobePath } from '../media/ffbin';
-import { hasFilter, timeStretchFilter } from './encoders';
+import { hardwareDecodeArgs, hasFilter, timeStretchFilter } from './encoders';
 
 export interface ExportProgress {
   fraction: number; // 0..1
@@ -87,6 +87,8 @@ export interface RunExportOptions {
   timeStretch?: 'rubberband' | 'atempo';
   /** Match the preview of this platform's Chromium (default: the one running). */
   previewPlatform?: PreviewPlatform;
+  /** Input options for hardware video decoding (default: hardwareDecodeArgs(); [] = software). */
+  hwDecode?: string[];
   /** Parallel export (settings.parallel): how many parts (default: half the CPU cores, 2–4). */
   parts?: number;
 }
@@ -232,7 +234,8 @@ export async function runExport(project: Project, settings: ExportSettings, opts
   async function encode(): Promise<ExportResult> {
   const timeStretch = opts.timeStretch ?? (project.sequence.items.some((i) => i.kind === 'clip' && i.speed) ? await timeStretchFilter() : 'atempo');
   const previewPlatform = opts.previewPlatform ?? (process.platform === 'darwin' ? 'mac' : 'other');
-  const extras = { captionTrack, timeStretch, previewPlatform, chaptersFile };
+  const hwDecode = opts.hwDecode ?? (await hardwareDecodeArgs());
+  const extras = { captionTrack, timeStretch, previewPlatform, chaptersFile, hwDecode };
 
   let bin: string;
   try { bin = ffmpegPath(); } catch (e) { return fail((e as Error).message); }

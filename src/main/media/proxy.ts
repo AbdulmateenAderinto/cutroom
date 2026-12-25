@@ -18,6 +18,7 @@ import path from 'node:path';
 import { inputRecipe, inputTransformChain, isKeyed, sourceColorSteps } from '../../shared/exportPlan';
 import type { MediaInfo, MediaInput, MediaRef } from '../../shared/model';
 import { ticksToSeconds } from '../../shared/time';
+import { hardwareDecodeArgs } from '../export/encoders';
 import { ffmpegPath } from './ffbin';
 import { getConvertDir, heicToJpeg, isHeic } from './heic';
 import { ensureLut, getLutDir } from './luts';
@@ -46,8 +47,12 @@ export function proxySize(info: MediaInfo, low = false): { w: number; h: number 
   return { w: even(info.displayWidth * k), h: even(info.displayHeight * k) };
 }
 
-export function proxyArgs(file: string, info: MediaInfo, mode: NonNullable<MediaInfo['preview']>, out: string, input?: MediaInput, low = false): string[] {
-  const head = ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-nostats', '-i', file];
+/**
+ * FFmpeg arguments for a preview copy. `hwDecode`: input options for hardware decoding (see
+ * hardwareDecodeArgs), used only where the picture is decoded (transcoded copies).
+ */
+export function proxyArgs(file: string, info: MediaInfo, mode: NonNullable<MediaInfo['preview']>, out: string, input?: MediaInput, low = false, hwDecode: string[] = []): string[] {
+  const head = ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-nostats', ...(mode === 'transcode' ? hwDecode : []), '-i', file];
   const sound = ['-c:a', 'aac', '-b:a', '192k', '-ac', '2'];
   if (mode === 'audio') return [...head, '-vn', '-map', '0:a:0', ...sound, '-f', 'mp4', out];
   if (mode === 'image') return [...head, '-frames:v', '1', '-f', 'image2', '-c:v', 'png', out];
@@ -105,22 +110,27 @@ export function makeProxy(dir: string, file: string, info: MediaInfo, onProgress
   const key = out;
   let job = running.get(key);
   if (!job) {
-    job = run(dir, file, info, mode, out, onProgress, input, low).catch((e) => {
-      if (mode !== 'remux') throw e;
-      return run(dir, file, info, 'transcode', proxyPath(dir, file, 'transcode'), onProgress);
+    job = hardwareDecodeArgs().then((hw) => {
+      // Hardware decoding first; if that copy fails, the same copy decoded in software.
+      const make = (m: NonNullable<MediaInfo['preview']>, o: string, inp?: MediaInput, lo = false) =>
+        run(dir, file, info, m, o, onProgress, inp, lo, hw).catch((e) => (hw.length && m !== 'remux' ? run(dir, file, info, m, o, onProgress, inp, lo) : Promise.reject(e)));
+      return make(mode, out, input, low).catch((e) => {
+        if (mode !== 'remux') throw e;
+        return make('transcode', proxyPath(dir, file, 'transcode'));
+      });
     }).finally(() => running.delete(key));
     running.set(key, job);
   }
   return job;
 }
 
-function run(dir: string, file: string, info: MediaInfo, mode: NonNullable<MediaInfo['preview']>, out: string, onProgress?: (f: number) => void, input?: MediaInput, low = false): Promise<string> {
+function run(dir: string, file: string, info: MediaInfo, mode: NonNullable<MediaInfo['preview']>, out: string, onProgress?: (f: number) => void, input?: MediaInput, low = false, hwDecode: string[] = []): Promise<string> {
   if (existsSync(out)) return Promise.resolve(out);
   mkdirSync(dir, { recursive: true });
   const partial = `${out}.partial${path.extname(out)}`;
   const total = ticksToSeconds(info.duration);
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegPath(), proxyArgs(file, info, mode, partial, input, low), { stdio: ['ignore', 'pipe', 'pipe'], cwd: input?.lut ? getLutDir() : undefined });
+    const p = spawn(ffmpegPath(), proxyArgs(file, info, mode, partial, input, low, hwDecode), { stdio: ['ignore', 'pipe', 'pipe'], cwd: input?.lut ? getLutDir() : undefined });
     let err = '';
     p.stderr.on('data', (d) => {
       err = (err + d.toString()).slice(-10000);

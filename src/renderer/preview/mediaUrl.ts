@@ -3,7 +3,8 @@
  * preview can't play (made in the background; see main/media/proxy.ts). null = copy not ready yet.
  */
 import { inputRecipe } from '../../shared/exportPlan';
-import type { MediaRef } from '../../shared/model';
+import { videoPreviewMode } from '../../shared/formats';
+import type { MediaInfo, MediaRef } from '../../shared/model';
 import { store } from '../state/store';
 
 /**
@@ -15,7 +16,17 @@ export function proxySource(m: MediaRef): string {
   return recipe ? `${m.path}#${recipe}` : m.path;
 }
 export function needsProxy(m: MediaRef): boolean {
-  return !!inputRecipe(m) || (!!m.info.preview && m.info.preview !== 'native');
+  return !!inputRecipe(m) || (!!m.info.preview && previewMode(m) !== 'native');
+}
+
+/**
+ * The stored preview mode, rechecked for remuxed video: projects saved before PCM sound in MP4/MOV
+ * played directly on macOS (Sony XAVC) say 'remux', and would otherwise keep making full-size copies.
+ */
+function previewMode(m: MediaRef): MediaInfo['preview'] {
+  if (m.info.preview !== 'remux') return m.info.preview;
+  const ext = m.path.split('.').pop()?.toLowerCase() ?? '';
+  return videoPreviewMode({ ext, container: m.info.container, videoCodec: m.info.videoCodec, audioCodec: m.info.audioCodec, platform: window.cutroom.platform });
 }
 
 /** Proxy mode: video larger than 960×540 gets a smaller copy (kept under "low:<id>" in proxies). */

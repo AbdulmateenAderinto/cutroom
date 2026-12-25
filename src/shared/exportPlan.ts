@@ -265,6 +265,12 @@ export interface ExportExtras {
    * and the mix to `audioFile` as 32-bit float WAV. No loudness or chapters (added when joining).
    */
   segment?: { audioFile: string };
+  /**
+   * Input options put before each video file, for hardware decoding (`-hwaccel videotoolbox` on
+   * a Mac; see main/export/encoders.ts hardwareDecodeArgs). Frames come back in ordinary memory,
+   * so the filters below are unchanged. Default: none (software decoding).
+   */
+  hwDecode?: string[];
 }
 
 /** The loudnorm filter that applies a measured correction (linear gain), back at the project rate. */
@@ -548,7 +554,7 @@ export function buildExportPlan(project: Project, s: ExportSettings, outputFile:
       const half = Math.floor(frameDuration(info.frameRate) / 2);
       const ss = Math.max(0, srcStart - half);
       lead = ticksToSeconds(srcStart - ss);
-      inputs.push('-ss', f6(ticksToSeconds(ss)), '-t', f6(readFor0 + lead), '-i', mediaPath(media));
+      inputs.push(...(extras.hwDecode ?? []), '-ss', f6(ticksToSeconds(ss)), '-t', f6(readFor0 + lead), '-i', mediaPath(media));
     }
     const i = inputIndex++;
     const decode =
