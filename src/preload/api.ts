@@ -3,7 +3,8 @@
  * (implementation) and the renderer (window.cutroom).
  */
 import type { ExportSettings } from '../shared/exportPlan';
-import type { MediaInfo, MediaInput, Project, Transcript } from '../shared/model';
+import type { LutRef, MediaInfo, MediaInput, Project, Transcript } from '../shared/model';
+import type { CameraProfile } from '../shared/cameraLog';
 
 export type ProbeResult = { ok: true; info: MediaInfo; warnings: string[] } | { ok: false; error: string };
 
@@ -126,9 +127,17 @@ export interface CutroomApi {
   pickLut(): Promise<{ ok: true; lut: NonNullable<MediaInput['lut']> } | { ok: false; error: string } | null>;
   /** Check and copy a .cube LUT given by path (for AI control). */
   importLut(path: string): Promise<{ ok: true; lut: NonNullable<MediaInput['lut']> } | { ok: false; error: string }>;
+  /** .cube files in a LUT folder (and its subfolders), for the LUT picker. */
+  listLutFolder(folder: string): Promise<{ path: string; name: string; group: string }[]>;
+  /** Check a .cube and use it in place (the app's LUT folder gets a link to it, not a copy). */
+  linkLut(path: string): Promise<{ ok: true; lut: LutRef } | { ok: false; error: string }>;
+  /** The picture profile in each video's camera XML (Sony), by path; null where there is none. */
+  cameraProfiles(paths: string[]): Promise<Record<string, CameraProfile | null>>;
+  /** Pick a small text file (e.g. per-clip white balance) and read it. null = cancelled. */
+  pickTextFile(title: string): Promise<{ path: string; text: string } | { error: string } | null>;
   onProxyProgress(cb: (p: { path: string; fraction: number; low: boolean }) => void): () => void;
   /** Save the source frame shown at `at` (source ticks) as a PNG (next to the project if saved). */
-  freezeFrame(path: string, info: MediaInfo, at: number, projectPath: string | null): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  freezeFrame(path: string, info: MediaInfo, at: number, projectPath: string | null, input?: MediaInput): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
   /** A reversed copy of [sourceIn, sourceOut) of a video file. */
   reverseClip(path: string, info: MediaInfo, sourceIn: number, sourceOut: number, projectPath: string | null): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
   onReverseProgress(cb: (p: { path: string; fraction: number }) => void): () => void;

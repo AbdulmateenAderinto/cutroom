@@ -1,7 +1,7 @@
 /**
  * User-level actions shared by buttons, menus and keyboard shortcuts.
  */
-import type { AudioClip, MediaRef, OverlayClip, Project, TitleClip, TrackItem } from '../../shared/model';
+import type { AudioClip, LutRef, MediaRef, OverlayClip, Project, TitleClip, TrackItem } from '../../shared/model';
 import { createProject, evenDim, findMedia, layoutSequence, newId, sourceAt } from '../../shared/model';
 import * as ops from '../../shared/ops';
 import {
@@ -14,11 +14,12 @@ import {
   type PipCorner, addOverlay, deleteOverlay, duplicateOverlay, findOverlay, moveOverlay, overlayEnd, pasteOverlay, splitOverlay, trimOverlay,
 } from '../../shared/overlays';
 import { clipLayout } from '../../shared/overlays';
+import { type Vec3, parseGainsFile, profileLog } from '../../shared/cameraLog';
 import { TICKS_PER_SECOND, type Ticks, formatDuration, formatTimecode, snapToFrame, frameDuration, secondsToTicks, ticksToSeconds } from '../../shared/time';
 import { engine } from '../preview/engine';
 import { lowKey, needsProxy, proxySource, wantsLowProxy } from '../preview/mediaUrl';
 import { playhead } from './playhead';
-import { commit, isDirty, loadProject, redo, selectedItemIds, store, toast, undo, writePref } from './store';
+import { commit, isDirty, loadProject, readPref, redo, selectedItemIds, store, toast, undo, writePref } from './store';
 
 const api = () => window.cutroom;
 
@@ -65,12 +66,23 @@ export async function importFiles(paths: string[]) {
     const name = ops.basename(fresh[i]);
     if (!r.ok) return toast(`Could not import ${name}: ${r.error}`, 'error');
     // HDR video is tone-mapped to SDR by default (it is edited and exported as SDR BT.709).
-    added.push({ id: newId('media'), name, path: fresh[i], info: r.info, warnings: r.warnings, ...(r.info.isHDR ? { input: { toneMap: true } } : {}) });
+    // S-Log3 (named in the camera's XML) is marked as such: the Picture options then offer its conversions.
+    const input = importedInput(r.info);
+    added.push({ id: newId('media'), name, path: fresh[i], info: r.info, warnings: r.warnings, ...(input ? { input } : {}) });
     if (r.warnings.length) toast(`${name}: ${r.warnings.join(' ')}`, 'warn', 8000);
   });
   if (!added.length) return;
   commit((p) => ops.addMedia(p, added));
+  const logCount = added.filter((m) => m.input?.log).length;
+  if (logCount) toast(`${logCount} S-Log3 clip${logCount === 1 ? '' : 's'} (from the camera's XML files). Use “S-Log3 clips…” in the Media panel to convert them all at once.`, 'info', 8000);
   added.filter((m) => m.info.kind !== 'audio').forEach(loadThumbnail);
+}
+
+/** Input settings a newly imported file starts with. */
+export function importedInput(info: MediaRef['info']): MediaRef['input'] {
+  const log = profileLog(info.camera);
+  if (info.kind !== 'video' || (!info.isHDR && !log)) return undefined;
+  return { ...(info.isHDR ? { toneMap: true } : {}), ...(log ? { log } : {}) };
 }
 
 export function notify(text: string) {
@@ -354,16 +366,26 @@ export function rampSelected(clipId: string, from: number, to: number, steps = 8
   commit(() => r.project, { selection: { kind: 'items', ids: r.ids } });
 }
 
+function derivedInput(from?: MediaRef): Pick<MediaRef, 'input'> {
+  if (!from?.input) return {};
+  const { toneMap: _hdrOnly, ...input } = from.input;
+  return Object.keys(input).length ? { input } : {};
+}
+
 const setWorking = (key: string, on: boolean) =>
   store.set((s) => ({ working: on ? [...s.working, key] : s.working.filter((k) => k !== key) }));
 
-async function importDerived(path: string, name: string, derived: MediaRef['derived']): Promise<MediaRef | null> {
+/**
+ * `from`: for reversed and stabilized copies, the file they were made from. They hold its original
+ * code values (log stays log), so they need the same conversion, gains and LUTs. (Freeze frames have them baked in.)
+ */
+async function importDerived(path: string, name: string, derived: MediaRef['derived'], from?: MediaRef): Promise<MediaRef | null> {
   const r = await api().probeMedia(path);
   if (!r.ok) {
     toast(`Could not read the new file: ${r.error}`, 'error');
     return null;
   }
-  return { id: newId('media'), name, path, info: r.info, warnings: r.warnings, derived };
+  return { id: newId('media'), name, path, info: r.info, warnings: r.warnings, derived, ...derivedInput(from) };
 }
 
 /**
@@ -385,7 +407,7 @@ export async function freezeFrameAtPlayhead(duration: Ticks = 2 * TICKS_PER_SECO
   const at = sourceAt(l.item, l.start, t);
   setWorking('freeze', true);
   try {
-    const r = await api().freezeFrame(m.path, m.info, at, store.get().projectPath);
+    const r = await api().freezeFrame(m.path, m.info, at, store.get().projectPath, m.input);
     if (!r.ok) return fail(`Could not make the freeze frame: ${r.error}`);
     const ref = await importDerived(r.path, `${m.name} — frame ${formatTimecode(at, m.info.frameRate)}`, { kind: 'freeze', mediaId: m.id, sourceIn: at, sourceOut: at });
     if (!ref) return { error: 'unreadable' };
@@ -428,7 +450,7 @@ export async function reverseClip(clipId: string): Promise<{ mediaId: string } |
   try {
     const r = await api().reverseClip(m.path, m.info, clip.sourceIn, clip.sourceOut, store.get().projectPath);
     if (!r.ok) return fail(`Could not reverse the clip: ${r.error}`);
-    const ref = await importDerived(r.path, `${m.name} (reversed)`, { kind: 'reverse', mediaId: m.id, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut });
+    const ref = await importDerived(r.path, `${m.name} (reversed)`, { kind: 'reverse', mediaId: m.id, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut }, m);
     if (!ref) return { error: 'unreadable' };
     const now = clipLayout(store.get().project, clipId);
     const same = now?.item.kind === 'clip' && now.item.mediaId === clip.mediaId && now.item.sourceIn === clip.sourceIn && now.item.sourceOut === clip.sourceOut;
@@ -451,12 +473,115 @@ export function setMediaInput(mediaId: string, patch: Partial<NonNullable<MediaR
   ensureProxies();
 }
 
-export async function chooseLut(mediaId: string) {
+/** Which LUT of a media file: the first ('lut') or the one after it ('look'). */
+export type LutSlot = 'lut' | 'look';
+
+export async function chooseLut(mediaId: string, slot: LutSlot = 'lut') {
   const r = await api().pickLut();
   if (!r) return;
   if (!r.ok) return toast(`Could not use that LUT: ${r.error}`, 'error');
-  setMediaInput(mediaId, { lut: r.lut });
+  setMediaInput(mediaId, { [slot]: r.lut });
   toast(`LUT “${r.lut.name}” applied. A preview copy with it is being made.`);
+}
+
+// --- LUT folder (the person's own LUT library, used in place) -------------------------------
+
+const LUT_FOLDER_PREF = 'cutroom.lutFolder';
+export const lutFolder = () => readPref(LUT_FOLDER_PREF);
+
+export async function chooseLutFolder(): Promise<string | null> {
+  const dir = await api().pickFolder('Choose your LUT folder (its .cube files are used where they are, not copied)');
+  if (!dir) return null;
+  writePref(LUT_FOLDER_PREF, dir);
+  return dir;
+}
+
+/** Use a LUT from the LUT folder for a media file (linked, not copied). */
+export async function useFolderLut(mediaId: string, slot: LutSlot, file: string) {
+  const r = await api().linkLut(file);
+  if (!r.ok) return toast(`Could not use that LUT: ${r.error}`, 'error');
+  setMediaInput(mediaId, { [slot]: r.lut });
+}
+
+// --- S-Log3 clips ---------------------------------------------------------------------------
+
+/** Read the camera XML of video files imported before Cutroom read it, and mark S-Log3 ones. */
+export async function detectCameraProfiles(): Promise<number> {
+  const vids = store.get().project.media.filter((m) => (m.info.kind ?? 'video') === 'video' && !m.info.camera && !store.get().missing[m.id]);
+  if (!vids.length) return 0;
+  const found = await api().cameraProfiles(vids.map((m) => m.path));
+  let changed = 0;
+  // Analysis data: applied without an undo step (it only says what the files are).
+  store.set((s) => ({
+    project: {
+      ...s.project,
+      media: s.project.media.map((m) => {
+        const camera = vids.some((v) => v.id === m.id) ? found[m.path] : null;
+        if (!camera) return m;
+        changed++;
+        const log = profileLog(camera) && !m.input?.log ? { input: { ...m.input, log: 's-log3' as const } } : {};
+        return { ...m, info: { ...m.info, camera }, ...log };
+      }),
+    },
+  }));
+  return changed;
+}
+
+export interface LogSetup {
+  /** 'flog2': S-Log3 → F-Log2 / F-Gamut, then `lut` (Fujifilm LUTs such as Phantom). 'cine': `lut` (e.g. S-Log3 → Cine+709), then `look`. */
+  route: 'flog2' | 'cine';
+  lut: string; // absolute path of a .cube
+  look?: string;
+  /** Also give the standard (Rec.709) clips the look on its own (route 'cine' only). */
+  rec709Too?: boolean;
+  /** Per-clip gains by clip name (upper case, no extension), e.g. from parseGainsFile. */
+  gains?: Record<string, Vec3>;
+  /** Paths from the LUT folder: used in place (linked); other paths are copied. */
+  linked: string[];
+}
+
+/** One step for many clips: every S-Log3 file in the project gets the same conversion (one undo step). */
+export async function setupLogClips(setup: LogSetup): Promise<{ log: number; rec709: number; gains: number } | null> {
+  const get = (p: string) => (setup.linked.includes(p) ? api().linkLut(p) : api().importLut(p));
+  const lut = await get(setup.lut);
+  if (!lut.ok) return void toast(`Could not use that LUT: ${lut.error}`, 'error'), null;
+  let look: LutRef | undefined;
+  if (setup.route === 'cine' && setup.look) {
+    const r = await get(setup.look);
+    if (!r.ok) return void toast(`Could not use that LUT: ${r.error}`, 'error'), null;
+    look = r.lut;
+  }
+  const media = store.get().project.media.filter((m) => (m.info.kind ?? 'video') === 'video');
+  const logClips = media.filter((m) => m.input?.log === 's-log3');
+  const stdClips = setup.route === 'cine' && setup.rec709Too && look ? media.filter((m) => !m.input?.log && !m.info.isHDR) : [];
+  const clipKey = (m: MediaRef) => m.name.replace(/\.[^.]+$/, '').toUpperCase();
+  let withGains = 0;
+  const gainsFor = (m: MediaRef) => {
+    const g = setup.gains?.[clipKey(m)];
+    if (g) withGains++;
+    return g ? { gains: g } : {};
+  };
+  commit((p) => {
+    let q = p;
+    for (const m of logClips) {
+      q = ops.setMediaInput(q, m.id, setup.route === 'flog2'
+        ? { toFLog2: true, lut: lut.lut, look: undefined, ...gainsFor(m) }
+        : { toFLog2: false, lut: lut.lut, look, ...gainsFor(m) });
+    }
+    for (const m of stdClips) q = ops.setMediaInput(q, m.id, { lut: look, look: undefined, ...gainsFor(m) });
+    return q;
+  });
+  ensureProxies();
+  return { log: logClips.length, rec709: stdClips.length, gains: withGains };
+}
+
+export async function pickGainsFile(): Promise<{ name: string; gains: Record<string, Vec3> } | null> {
+  const r = await api().pickTextFile('Choose a white balance file (lines like “C0258: R 0.62 G 0.71 B 0.76”)');
+  if (!r) return null;
+  if ('error' in r) return void toast(`Could not read that file: ${r.error}`, 'error'), null;
+  const gains = parseGainsFile(r.text);
+  if (!Object.keys(gains).length) return void toast('No clip gains found in that file (expected lines like “C0258: R 0.62 G 0.71 B 0.76”).', 'warn'), null;
+  return { name: r.path.split(/[\\/]/).pop() ?? r.path, gains };
 }
 
 /** Measure a file's background noise level and store it with the noise reduction setting. */
@@ -523,7 +648,7 @@ export async function stabilizeClip(clipId: string, strength = 0.5): Promise<{ m
   try {
     const r = await api().stabilizeClip(m.path, m.info, clip.sourceIn, clip.sourceOut, strength, store.get().projectPath);
     if (!r.ok) return fail(`Could not stabilize the clip: ${r.error}`);
-    const ref = await importDerived(r.path, `${m.name} (stabilized)`, { kind: 'stabilize', mediaId: m.id, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut });
+    const ref = await importDerived(r.path, `${m.name} (stabilized)`, { kind: 'stabilize', mediaId: m.id, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut }, m);
     if (!ref) return { error: 'unreadable' };
     const now = clipLayout(store.get().project, clipId);
     const same = now?.item.kind === 'clip' && now.item.mediaId === clip.mediaId && now.item.sourceIn === clip.sourceIn && now.item.sourceOut === clip.sourceOut;

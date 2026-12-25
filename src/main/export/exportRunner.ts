@@ -13,9 +13,9 @@ import path from 'node:path';
 import type { MediaRef, PreviewPlatform, Project } from '../../shared/model';
 import { chapterMetadata } from '../../shared/markers';
 import type { LoudnessMeasurement } from '../../shared/exportPlan';
-import { ensureLut, getLutDir } from '../media/luts';
+import { ensureInputLuts, getLutDir } from '../media/luts';
 import {
-  type CaptionTrack, type ExportSettings, buildExportPlan, canvasInOutput, joinSegmentsArgs, loudnormMeasure, segmentRanges, validateExportSettings,
+  type CaptionTrack, type ExportSettings, buildExportPlan, canvasInOutput, inputLutFiles, joinSegmentsArgs, loudnormMeasure, segmentRanges, validateExportSettings,
 } from '../../shared/exportPlan';
 import { type Rational, parseRational, rateToFloat, ticksToSamples } from '../../shared/time';
 import { ffmpegPath, ffprobePath } from '../media/ffbin';
@@ -148,15 +148,13 @@ export async function runExport(project: Project, settings: ExportSettings, opts
   const used = new Set([...project.sequence.items, ...(project.overlays ?? [])].flatMap((i) => (i.kind === 'gap' ? [] : [i.mediaId])));
   const usedMedia = project.media.filter((m) => used.has(m.id));
   for (const m of usedMedia) {
-    if (m.input?.lut) {
-      const problem = ensureLut(m.input.lut);
-      if (problem) return fail(`${m.name}: ${problem}`);
-    }
+    const problem = ensureInputLuts(m);
+    if (problem) return fail(`${m.name}: ${problem}`);
   }
   if (usedMedia.some((m) => m.input?.toneMap && m.info.isHDR) && !(await hasFilter('zscale'))) {
     return fail('HDR tone mapping needs an FFmpeg with the zscale filter (libzimg). Install the full FFmpeg build (`brew install ffmpeg-full`) and restart Cutroom, or turn tone mapping off for the HDR clips.');
   }
-  const lutCwd = usedMedia.some((m) => m.input?.lut) ? getLutDir() : undefined;
+  const lutCwd = usedMedia.some((m) => inputLutFiles(m).length) ? getLutDir() : undefined;
 
   const partial = partialPathFor(settings.outputPath);
   tryUnlink(partial);

@@ -37,6 +37,8 @@ import { ColorSection } from './ColorSection';
 import { SmartTools } from './SmartTools';
 import { CanvasControl } from './TopBar';
 import { Disclosure, NumberField, Section, Segmented, TimecodeField, formatBytes } from './controls';
+import { GAIN_LIMITS, profileLabel } from '../../shared/cameraLog';
+import { LutSlotRow } from './LutPicker';
 
 /** A range input whose whole drag is one undo step. */
 function ProjectSlider(props: { value: number; min: number; max: number; label: string; disabled?: boolean; edit: (p: Project, v: number) => Project }) {
@@ -455,6 +457,21 @@ function GapInspector({ gap, project }: { gap: GapItem; project: Project }) {
   );
 }
 
+/** Linear-light R, G, B gains (per-clip white balance and exposure), before any LUT. */
+function GainsRow({ m }: { m: MediaRef }) {
+  const g = m.input?.gains ?? [1, 1, 1];
+  const set = (i: number, v: number) => A.setMediaInput(m.id, { gains: g.map((x, j) => (j === i ? v : x)) as [number, number, number] });
+  return (
+    <div className="row gap center wrap">
+      <span className="field-label" title="Gains in linear light, before any LUT: white balance and exposure for this clip (1 = unchanged; 2 = one stop brighter)">Gains</span>
+      {(['R', 'G', 'B'] as const).map((ch, i) => (
+        <NumberField key={ch} label={ch} value={g[i]} min={GAIN_LIMITS[0]} max={GAIN_LIMITS[1]} step={0.01} decimals={3} width={64} onCommit={(v) => set(i, v)} />
+      ))}
+      {m.input?.gains && <button className="btn tiny ghost" onClick={() => A.setMediaInput(m.id, { gains: undefined })}>Reset</button>}
+    </div>
+  );
+}
+
 function MediaInspector({ m }: { m: MediaRef }) {
   const missing = useStore((s) => !!s.missing[m.id]);
   const preparing = useStore((s) => (s.proxies[m.id]?.status === 'making' ? s.proxies[m.id] : undefined));
@@ -483,13 +500,31 @@ function MediaInspector({ m }: { m: MediaRef }) {
               </p>
             </>
           )}
-          <div className="row gap center wrap">
-            <span className="field-label">LUT</span>
-            {m.input?.lut ? <span className="mono small" title={m.input.lut.source}>{m.input.lut.name}</span> : <span className="muted small">none</span>}
-            <button className="btn tiny" onClick={() => void A.chooseLut(m.id)}>{m.input?.lut ? 'Change…' : 'Choose .cube…'}</button>
-            {m.input?.lut && <button className="btn tiny ghost" onClick={() => A.setMediaInput(m.id, { lut: undefined })}>Remove</button>}
-          </div>
-          <p className="muted small">A 3D LUT is applied to this file wherever it is used (e.g. to turn log footage into normal colours), before the clip’s own colour settings.</p>
+          {!(m.input?.toneMap && m.info.isHDR) && (
+            <>
+              <label className="check">
+                <input type="checkbox" aria-label="S-Log3 footage" checked={m.input?.log === 's-log3'} onChange={(e) => A.setMediaInput(m.id, { log: e.target.checked ? 's-log3' : undefined })} />
+                S-Log3 / S-Gamut3.Cine footage
+                {m.info.camera && <span className="muted small"> (camera XML: {profileLabel(m.info.camera)})</span>}
+              </label>
+              {m.input?.log === 's-log3' && (
+                <label className="check">
+                  <input type="checkbox" aria-label="Convert to F-Log2" checked={!!m.input?.toFLog2} onChange={(e) => A.setMediaInput(m.id, { toFLog2: e.target.checked })} />
+                  Convert to F-Log2 / F-Gamut first (for Fujifilm LUTs, such as Phantom)
+                </label>
+              )}
+              <GainsRow m={m} />
+            </>
+          )}
+          <LutSlotRow mediaId={m.id} slot="lut" lut={m.input?.lut} label="LUT" />
+          {(m.input?.lut || m.input?.look) && <LutSlotRow mediaId={m.id} slot="look" lut={m.input?.look} label="Then" />}
+          <p className="muted small">
+            {m.input?.log === 's-log3'
+              ? m.input.toFLog2
+                ? 'Order: gains → S-Log3 to F-Log2 → LUT → Then. Use a LUT made for F-Log2 / F-Gamut in, Rec.709 out.'
+                : 'Order: gains → LUT (e.g. S-Log3 to Cine+709) → Then (e.g. your look).'
+              : 'Order: gains → LUT → Then. Applied to this file wherever it is used, before the clip’s own colour settings.'}
+          </p>
           <label className="check">
             <input
               type="checkbox"

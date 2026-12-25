@@ -133,6 +133,7 @@ hardware. Tick these off; anything that fails is worth a GitHub issue or a messa
 - [ ] AI control from the real Claude Desktop / Claude Code.
 - [ ] `npm run dist:mac` builds the `.dmg`, and the installed app starts and exports. *(Built, installed and starts — 2 Nov; exporting from it not tried yet.)*
 - [ ] Colour: load a real `.cube` LUT from a grading pack; check the preview and the export look the same.
+- [ ] S-Log3: import clips from the camera card, Media panel → S-Log3 clips…, choose your LUT folder, apply; check the preview and the export look the same.
 - [ ] Noise reduction on a real noisy voice recording (use **Listen**); stabilize a real handheld clip.
 - [ ] Move a project's media to another drive, reopen, and use **Manage… → Relink missing from a folder**.
 - [ ] Save a version, change things, restore it, undo.

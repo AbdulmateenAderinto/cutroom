@@ -370,3 +370,6 @@ kbd { font-family: ui-monospace, Menlo, monospace; background: var(--panel-2); b
 .modal.queue { width: min(640px, 92vw); }
 .queue-status { min-width: 140px; }
 .progress.small { height: 6px; margin: 4px 0; }
+.log-bar { justify-content: space-between; padding: 4px 2px 8px; }
+.lut-slot { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
+.lut-slot select.input { max-width: 100%; }

@@ -48,7 +48,7 @@ function MediaItem({ m }: { m: MediaRef }) {
             ? `Photo · ${i.displayWidth}×${i.displayHeight} · ${i.videoCodec.toUpperCase()}${i.hasAlpha ? ' · transparent' : ''}`
             : i.kind === 'audio'
             ? `Audio · ${i.audioCodec?.toUpperCase()} · ${i.audioChannels === 1 ? 'mono' : 'stereo'} · ${Math.round((i.audioSampleRate ?? 0) / 1000)} kHz`
-            : `${i.displayWidth}×${i.displayHeight} · ${rateLabel(i.frameRate)} fps${i.isVFR ? ' (VFR)' : ''} · ${i.videoCodec.toUpperCase()}${i.hasAudio ? '' : ' · no audio'}`}
+            : `${i.displayWidth}×${i.displayHeight} · ${rateLabel(i.frameRate)} fps${i.isVFR ? ' (VFR)' : ''} · ${i.videoCodec.toUpperCase()}${m.input?.log ? ' · S-Log3' : ''}${i.hasAudio ? '' : ' · no audio'}`}
         </div>
         <div className="muted small">
           {formatBytes(i.fileSize)}
@@ -85,6 +85,7 @@ function MediaItem({ m }: { m: MediaRef }) {
 export function MediaBin() {
   const media = useStore((s) => s.project.media);
   const importing = useStore((s) => s.importing);
+  const logCount = media.filter((m) => m.input?.log === 's-log3').length;
   const [over, setOver] = useState(false);
   return (
     <aside
@@ -118,6 +119,14 @@ export function MediaBin() {
         </span>
       </header>
       <div className="panel-body">
+        {media.some((m) => (m.info.kind ?? 'video') === 'video') && (
+          <div className="row gap center log-bar">
+            <span className="muted small">{logCount ? `${logCount} S-Log3 clip${logCount === 1 ? '' : 's'}` : 'Log footage?'}</span>
+            <button className="btn tiny" onClick={() => store.set({ dialog: 'log' })} title="Convert all S-Log3 clips at once: F-Log2 for Fujifilm LUTs (e.g. Phantom), or a camera LUT and a look">
+              S-Log3 clips…
+            </button>
+          </div>
+        )}
         {media.length === 0 && importing.length === 0 && (
           <div className="empty">
             <p>No media yet.</p>

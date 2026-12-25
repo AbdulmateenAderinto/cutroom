@@ -12,8 +12,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { sourceColorSteps } from '../../shared/exportPlan';
-import type { MediaInfo } from '../../shared/model';
+import { inputLutFiles, inputTransformChain, sourceColorSteps } from '../../shared/exportPlan';
+import { ensureInputLuts, getLutDir } from './luts';
+import type { MediaInfo, MediaInput, MediaRef } from '../../shared/model';
 import { type Ticks, frameDuration, ticksToSeconds } from '../../shared/time';
 import { ffmpegPath } from './ffbin';
 
@@ -34,21 +35,27 @@ export function frameStart(info: MediaInfo, t: Ticks): Ticks {
   return Math.floor((t + fd / 4) / fd) * fd;
 }
 
-export function freezeFrameArgs(file: string, info: MediaInfo, at: Ticks, out: string): string[] {
+/** `input`: the file's input transform (log conversion, gains, LUTs, tone mapping), baked into the still: photos have none of their own. */
+export function freezeFrameArgs(file: string, info: MediaInfo, at: Ticks, out: string, input?: MediaInput): string[] {
   const fd = frameDuration(info.frameRate);
   const ss = Math.max(0, frameStart(info, at) - Math.floor(fd / 2));
   const { pre, scaleIn } = colourIn(info);
+  const xform = inputTransformChain({ info, input: withoutKey(input) } as MediaRef, platform());
   return [
     '-hide_banner', '-nostdin', '-y', '-loglevel', 'error',
     '-ss', f6(ticksToSeconds(ss)), '-i', file, '-map', '0:v:0', '-frames:v', '1',
-    '-vf', `${pre}scale=w=${info.displayWidth}:h=${info.displayHeight}:flags=bicubic:${scaleIn}:out_range=pc,format=rgb24,setsar=1`,
+    '-vf', xform
+      ? `${xform}scale=w=${info.displayWidth}:h=${info.displayHeight}:flags=bicubic,format=rgb24,setsar=1`
+      : `${pre}scale=w=${info.displayWidth}:h=${info.displayHeight}:flags=bicubic:${scaleIn}:out_range=pc,format=rgb24,setsar=1`,
     '-f', 'image2', '-c:v', 'png', out,
   ];
 }
 
-function run(args: string[]): Promise<void> {
+const withoutKey = (input?: MediaInput): MediaInput | undefined => (input ? { ...input, key: undefined } : undefined);
+
+function run(args: string[], cwd?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegPath(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(ffmpegPath(), args, { stdio: ['ignore', 'ignore', 'pipe'], cwd });
     let err = '';
     p.stderr.on('data', (d) => (err = (err + d.toString()).slice(-8000)));
     p.on('error', reject);
@@ -59,12 +66,14 @@ function run(args: string[]): Promise<void> {
 const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + Math.random().toString(36).slice(2, 6);
 const base = (file: string) => path.basename(file, path.extname(file)).slice(0, 60);
 
-export async function makeFreezeFrame(dir: string, file: string, info: MediaInfo, at: Ticks): Promise<string> {
+export async function makeFreezeFrame(dir: string, file: string, info: MediaInfo, at: Ticks, input?: MediaInput): Promise<string> {
+  const problem = input && ensureInputLuts({ info, input, name: path.basename(file) });
+  if (problem) throw new Error(problem);
   mkdirSync(dir, { recursive: true });
   const out = path.join(dir, `${base(file)} frame ${stamp()}.png`);
   const partial = `${out}.partial.png`;
   try {
-    await run(freezeFrameArgs(file, info, at, partial));
+    await run(freezeFrameArgs(file, info, at, path.resolve(partial), input), inputLutFiles({ info, input } as MediaRef).length ? getLutDir() : undefined);
     if (!existsSync(partial)) throw new Error('No frame at that time.');
     renameSync(partial, out);
     return out;

@@ -70,10 +70,12 @@ function validate(p: Project) {
     if (m.input?.key) {
       check(isHexColor(m.input.key.color) && Number.isFinite(m.input.key.similarity) && Number.isFinite(m.input.key.blend), `bad colour key for ${m.name}`);
     }
-    if (m.input?.lut) {
+    for (const l of [m.input?.lut, m.input?.look]) {
       // The LUT's file name goes into an FFmpeg filter graph: only the app's own hash names are accepted.
-      check(/^[0-9a-f]{40}\.cube$/.test(m.input.lut.file) && typeof m.input.lut.source === 'string' && typeof m.input.lut.name === 'string', `bad LUT for ${m.name}`);
+      if (l) check(/^[0-9a-f]{40}\.cube$/.test(l.file) && typeof l.source === 'string' && typeof l.name === 'string', `bad LUT for ${m.name}`);
     }
+    if (m.input?.gains !== undefined) check(Array.isArray(m.input.gains) && m.input.gains.length === 3 && m.input.gains.every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0), `bad gains for ${m.name}`);
+    if (m.input?.log !== undefined) check(m.input.log === 's-log3', `unknown log encoding for ${m.name}`);
     mediaIds.add(m.id);
   }
   for (const t of p.audioTracks ?? []) {

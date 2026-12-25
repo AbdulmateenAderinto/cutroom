@@ -14,6 +14,7 @@ import type { AudioFx } from './audioFx';
 import type { ClipEffects } from './effects';
 import type { CaptionSettings } from './captions';
 import type { Rational, Ticks } from './time';
+import type { CameraProfile, LogEncoding, Vec3 } from './cameraLog';
 
 export const PROJECT_FORMAT = 'cutroom-project';
 /** v2: clip animations. v3: transcripts and captions. v4: audio tracks and audio-only media. v5: titles. v6: overlay video tracks. v7: markers and more clip fields (Phase 1 editing). */
@@ -46,6 +47,8 @@ export interface MediaInfo {
   colorRange?: 'tv' | 'pc';
   /** The file's own matrix and primaries tags ('' = untagged); sourceColor interprets them per platform. */
   colorTags?: { matrix: string; primaries: string };
+  /** What the camera's sidecar XML says (Sony: picture profile), when there is one. */
+  camera?: CameraProfile;
   /** Photos with transparency (PNG/WebP): the background colour shows through. */
   hasAlpha?: boolean;
   /**
@@ -97,12 +100,27 @@ export interface MediaInput {
    * RGB): similarity 0.01..1 (how near), blend 0..1 (soft edge).
    */
   key?: { color: string; similarity: number; blend: number };
+  /**
+   * How the picture is encoded, when it is camera log: 's-log3' = Sony S-Log3 / S-Gamut3.Cine
+   * (recognised from the camera's XML, see shared/cameraLog.ts). Absent = standard (Rec.709).
+   */
+  log?: LogEncoding;
+  /** S-Log3 only: re-encode as F-Log2 / F-Gamut first, for LUTs made for Fujifilm cameras (e.g. Phantom). */
+  toFLog2?: boolean;
+  /** Gains in linear light (R, G, B): per-clip white balance and exposure, before any LUT. */
+  gains?: Vec3;
   /** A 3D LUT (.cube), e.g. to turn log footage into normal colours. */
-  lut?: {
-    file: string; // the app's copy: <sha1>.cube in its LUT folder (a safe name for FFmpeg)
-    name: string; // original file name, for display
-    source: string; // original path, to copy it again if the app's copy is gone
-  };
+  lut?: LutRef;
+  /** A second LUT after the first, e.g. a look after a camera conversion. */
+  look?: LutRef;
+}
+
+export interface LutRef {
+  file: string; // <sha1>.cube in the app's LUT folder (a safe name for FFmpeg)
+  name: string; // original file name, for display
+  source: string; // original path
+  /** The app's file is a link to the original (chosen from a LUT folder), not a copy. */
+  linked?: boolean;
 }
 
 export function mediaKind(m: MediaRef | undefined): MediaKind {
